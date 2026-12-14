@@ -102,6 +102,36 @@ export class OverlayWindow {
     }
   };
 
+  /**
+   * Windows may refuse to move focus to the overlay (focus-stealing prevention). The overlay
+   * then catches mouse clicks without having focus, so clicking back into the game never
+   * counts as the overlay losing focus and `hide-on-blur` widgets stay up. Check shortly
+   * after activating, retry, and log the outcome so the cause can be confirmed.
+   */
+  confirmOverlayActive(source: string) {
+    const RETRIES = 2;
+    const check = (attempt: number) => {
+      if (!this.window || !this.isInteractable) return;
+      if (this.window.isFocused()) {
+        if (attempt > 0) {
+          this.logger.write(
+            `info [${source}] overlay focus needed ${attempt} retr${attempt === 1 ? "y" : "ies"}`,
+          );
+        }
+        return;
+      }
+      if (attempt < RETRIES) {
+        this.window.focus();
+        setTimeout(() => { check(attempt + 1); }, 150);
+      } else {
+        this.logger.write(
+          `warn [${source}] overlay still not focused after ${RETRIES} retries (Windows focus-stealing prevention?)`,
+        );
+      }
+    };
+    setTimeout(() => { check(0); }, 150);
+  }
+
   assertGameActive = () => {
     if (this.isInteractable) {
       this.isInteractable = false;

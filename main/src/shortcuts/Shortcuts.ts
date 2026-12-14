@@ -257,6 +257,38 @@ export class Shortcuts {
                 });
               })
               .catch(() => {});
+          } else if (entry.action.type === "stash-read") {
+            if (process.platform !== "win32") return;
+
+            const pressTime = Date.now();
+            const imageData = this.poeWindow.screenshot();
+            // Like the price checker's focus mode: the widget takes focus, and clicking back
+            // into the game hides it. Only after the capture, so the overlay isn't in it.
+            this.overlay.assertOverlayActive();
+            this.overlay.confirmOverlayActive("StashRead");
+            this.ocrWorker
+              .readStashTab({
+                width: this.poeWindow.bounds.width,
+                height: this.poeWindow.bounds.height,
+                data: imageData,
+              })
+              .then((result) => {
+                this.logger.write(
+                  `info [StashRead] tab=${result.tab} score=${result.score.toFixed(2)} cells=${result.cellsDetected} ${Math.round(result.elapsed)}ms`,
+                );
+                this.server.sendEventTo("last-active", {
+                  name: "MAIN->CLIENT::stash-read",
+                  payload: { pressTime, result, error: null },
+                });
+              })
+              .catch((e: unknown) => {
+                const error = e instanceof Error ? e.message : String(e);
+                this.logger.write(`error [StashRead] ${error}`);
+                this.server.sendEventTo("last-active", {
+                  name: "MAIN->CLIENT::stash-read",
+                  payload: { pressTime, result: null, error },
+                });
+              });
           }
         },
       );

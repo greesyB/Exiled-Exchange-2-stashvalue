@@ -29,6 +29,9 @@ export interface ShortcutAction {
         target: "heist-gems";
       }
     | {
+        type: "stash-read";
+      }
+    | {
         type: "trigger-event";
         target: string;
       }
@@ -92,6 +95,7 @@ export type IpcEvent =
   | IpcWidgetAction
   | IpcItemText
   | IpcOcrText
+  | IpcStashRead
   | IpcConfigChanged
   | IpcUserAction
   | IpcWriteToFile
@@ -198,6 +202,39 @@ type IpcOcrText = Event<
     pressTime: number;
     ocrTime: number;
     paragraphs: string[];
+  }
+>;
+
+export interface StashReadSlot {
+  /** "x,y" offset within the layout, stable across reads */
+  key: string;
+  /** item name if the layout knows it */
+  name: string | null;
+  /** 0 = empty, null = unreadable (covered by a tooltip or cursor item) */
+  count: number | null;
+  /** cell top-left in game window coordinates */
+  x: number;
+  y: number;
+}
+
+export interface StashReadResult {
+  /** layout name, e.g. "currency"; null when no known stash tab is open */
+  tab: string | null;
+  /** share of the layout's cells that were seen */
+  score: number;
+  /** share of detected cells the layout explains */
+  precision: number;
+  cellsDetected: number;
+  slots: StashReadSlot[];
+  elapsed: number;
+}
+
+type IpcStashRead = Event<
+  "MAIN->CLIENT::stash-read",
+  {
+    pressTime: number;
+    result: StashReadResult | null;
+    error: string | null;
   }
 >;
 

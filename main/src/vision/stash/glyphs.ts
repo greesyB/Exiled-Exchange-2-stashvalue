@@ -1,0 +1,177 @@
+// Stack-count glyph segmentation and matching (ported from poe2-stash-tracker, MIT).
+import { cv } from "../wasm-bindings";
+import type { ImageData } from "../utils";
+
+export const DIGIT_W = 14;
+export const DIGIT_H = 22;
+
+export interface GrayImage {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  area: number;
+}
+
+/**
+ * Segment the bright white stack-count glyphs inside a region of a BGRA image, left to
+ * right, each normalised to DIGIT_W x DIGIT_H. Returns [] when no count is drawn.
+ */
+export function extractGlyphs(
+  image: ImageData,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+  debug?: Box[],
+): Uint8Array[] {
+  const w = Math.min(rw, image.width - rx);
+  const h = Math.min(rh, image.height - ry);
+  if (w <= 0 || h <= 0) return [];
+  const white = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const j = ((ry + y) * image.width + rx + x) * 4;
+      const b = image.data[j];
+      const g = image.data[j + 1];
+      const r = image.data[j + 2];
+      if (r > 190 && g > 190 && b > 190) white[y * w + x] = 255;
+    }
+  }
+
+  const boxes = connectedBoxes(white, w, h).filter(
+    (b) => b.h >= 12 && b.h <= 32 && b.area >= 20,
+  );
+  boxes.sort((a, b) => a.x - b.x || a.y - b.y);
+  if (debug) debug.push(...boxes);
+
+  // The count is left-aligned and digits sit ~2 px apart; icon highlights appear further
+  // right. Keep the contiguous run of glyphs from the left edge and stop at the first gap.
+  // Bright icon art touching the count (e.g. white busts) is rejected by shape: digits are
+  // at most MAX_DIGIT_W wide and share the first digit's top edge and height.
+  const run: Box[] = [];
+  for (const b of boxes) {
+    if (!run.length) {
+      if (b.x > 22 || !digitShaped(b)) break; // nothing near the left edge: no count drawn
+      run.push(b);
+    } else if (
+      b.x <= run[run.length - 1].x + run[run.length - 1].w + 6 &&
+      digitShaped(b) &&
+      Math.abs(b.y - run[0].y) <= 3 &&
+      Math.abs(b.h - run[0].h) <= 3
+    ) {
+      run.push(b);
+    } else {
+      break;
+    }
+  }
+
+  return run.map((b) => {
+    const src = new cv.Mat(b.h, b.w, cv.CV_8UC1);
+    for (let y = 0; y < b.h; y++) {
+      src.data.set(
+        white.subarray((b.y + y) * w + b.x, (b.y + y) * w + b.x + b.w),
+        y * b.w,
+      );
+    }
+    const dst = new cv.Mat();
+    cv.resize(src, dst, new cv.Size(DIGIT_W, DIGIT_H), 0, 0, cv.INTER_AREA);
+    const out = new Uint8Array(dst.data);
+    src.delete();
+    dst.delete();
+    return out;
+  });
+}
+
+const MAX_DIGIT_W = 12;
+const MAX_DIGIT_H = 20;
+
+function digitShaped(b: Box): boolean {
+  return b.w <= MAX_DIGIT_W && b.h <= MAX_DIGIT_H;
+}
+
+/** 8-connected components of non-zero pixels, as bounding boxes with pixel area. */
+function connectedBoxes(mask: Uint8Array, w: number, h: number): Box[] {
+  const label = new Int32Array(w * h);
+  const boxes: Box[] = [];
+  const stack: number[] = [];
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start] || label[start]) continue;
+    const id = boxes.length + 1;
+    let x0 = w;
+    let y0 = h;
+    let x1 = -1;
+    let y1 = -1;
+    let area = 0;
+    label[start] = id;
+    stack.push(start);
+    while (stack.length) {
+      const p = stack.pop()!;
+      const px = p % w;
+      const py = (p - px) / w;
+      area++;
+      if (px < x0) x0 = px;
+      if (px > x1) x1 = px;
+      if (py < y0) y0 = py;
+      if (py > y1) y1 = py;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = py + dy;
+        if (ny < 0 || ny >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = px + dx;
+          if (nx < 0 || nx >= w) continue;
+          const q = ny * w + nx;
+          if (mask[q] && !label[q]) {
+            label[q] = id;
+            stack.push(q);
+          }
+        }
+      }
+    }
+    boxes.push({ x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, area });
+  }
+  return boxes;
+}
+
+/** Pearson correlation; equals OpenCV TM_CCOEFF_NORMED for same-sized images. */
+export function correlation(a: Uint8Array, b: Uint8Array): number {
+  const n = a.length;
+  let ma = 0;
+  let mb = 0;
+  for (let i = 0; i < n; i++) {
+    ma += a[i];
+    mb += b[i];
+  }
+  ma /= n;
+  mb /= n;
+  let sab = 0;
+  let saa = 0;
+  let sbb = 0;
+  for (let i = 0; i < n; i++) {
+    const da = a[i] - ma;
+    const db = b[i] - mb;
+    sab += da * db;
+    saa += da * da;
+    sbb += db * db;
+  }
+  const den = Math.sqrt(saa * sbb);
+  return den > 0 ? sab / den : 0;
+}
+
+export function matchDigit(
+  glyph: Uint8Array,
+  templates: Map<string, Uint8Array>,
+): { digit: string; score: number } | null {
+  let best: { digit: string; score: number } | null = null;
+  for (const [digit, t] of templates) {
+    const score = correlation(glyph, t);
+    if (!best || score > best.score) best = { digit, score };
+  }
+  return best;
+}

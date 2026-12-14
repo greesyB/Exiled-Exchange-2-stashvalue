@@ -1,0 +1,104 @@
+<template>
+  <div class="flex max-w-md flex-col gap-4 p-2">
+    <HotkeysGeneric :hotkeys="hotkeys" />
+    <p class="text-gray-500">{{ t("stash_value.help") }}</p>
+    <div class="flex flex-col gap-1">
+      <div>{{ t("stash_value.history") }}</div>
+      <div
+        v-for="tab in tabTypes"
+        :key="tab"
+        class="flex items-center gap-2 pl-4"
+      >
+        <span class="w-48 shrink-0 whitespace-nowrap capitalize">{{
+          tab.replaceAll("_", " ")
+        }}</span>
+        <input
+          type="number"
+          min="2"
+          max="500"
+          class="w-20 rounded bg-gray-900 px-1"
+          :value="configWidget.historyLimit?.[tab] ?? DEFAULT_HISTORY_LIMIT"
+          @change="setLimit(tab, $event)"
+        />
+      </div>
+      <p class="pl-4 text-gray-500">{{ t("stash_value.history_hint") }}</p>
+    </div>
+    <div class="flex flex-col gap-1">
+      <div class="flex items-center gap-2">
+        <span>{{ t("stash_value.min_interval") }}</span>
+        <input
+          type="number"
+          min="0"
+          max="120"
+          step="0.5"
+          class="w-20 rounded bg-gray-900 px-1"
+          :value="
+            configWidget.minSnapshotMinutes ?? DEFAULT_MIN_SNAPSHOT_MINUTES
+          "
+          @change="setMinInterval"
+        />
+      </div>
+      <p class="pl-4 text-gray-500">{{ t("stash_value.min_interval_hint") }}</p>
+    </div>
+    <button class="btn self-start" @click="forget">
+      {{ t("stash_value.forget") }}
+    </button>
+  </div>
+</template>
+
+<script lang="ts">
+export default {
+  name: "stash_value.name",
+};
+</script>
+
+<script setup lang="ts">
+import { computed } from "vue";
+import { useI18n } from "vue-i18n";
+import { configProp, _configModelValue } from "../settings/utils.js";
+import type { StashValueWidget } from "@/web/overlay/interfaces";
+import HotkeysGeneric, { HotkeySchema } from "../settings/HotkeysGeneric.vue";
+import {
+  DEFAULT_HISTORY_LIMIT,
+  DEFAULT_MIN_SNAPSHOT_MINUTES,
+} from "./WidgetStashValue.vue";
+import { STASH_TAB_TYPES } from "@ipc/stash-tab-types";
+
+const props = defineProps(configProp<StashValueWidget>());
+const { t } = useI18n();
+
+const hotkeys = computed<HotkeySchema[]>(() => [
+  {
+    translationKey: "stash_value.read_key",
+    config: _configModelValue(props.configWidget, "readKey"),
+  },
+]);
+
+/** Every tab type the reader supports. */
+const tabTypes = STASH_TAB_TYPES;
+
+function setLimit(tab: string, e: Event) {
+  const n = Math.round(Number((e.target as HTMLInputElement).value));
+  if (!Number.isFinite(n)) return;
+  const limit = Math.min(500, Math.max(2, n));
+  props.configWidget.historyLimit = {
+    ...props.configWidget.historyLimit,
+    [tab]: limit,
+  };
+  const history = props.configWidget.history?.[tab];
+  if (history && history.length > limit) {
+    history.splice(0, history.length - limit);
+  }
+}
+
+function setMinInterval(e: Event) {
+  const n = Number((e.target as HTMLInputElement).value);
+  if (!Number.isFinite(n)) return;
+  props.configWidget.minSnapshotMinutes = Math.min(120, Math.max(0, n));
+}
+
+function forget() {
+  props.configWidget.tabs = {};
+  props.configWidget.history = {};
+}
+</script>

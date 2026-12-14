@@ -41,4 +41,10 @@ export class OcrWorker {
     );
     return result;
   }
+
+  async readStashTab(image: ImageData) {
+    return await this.api.readStashTab(
+      Comlink.transfer(image, [image.data.buffer]),
+    );
+  }
 }
