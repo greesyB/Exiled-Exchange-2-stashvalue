@@ -2,19 +2,21 @@
   <Widget :config="config" move-handles="tl" :inline-edit="false">
     <div
       class="widget-default-style flex flex-col gap-1 p-2"
-      style="width: 30rem"
+      style="width: 36rem"
     >
       <div class="flex items-baseline gap-2">
         <span class="font-bold">{{ t(":name") }}</span>
         <span class="text-gray-400">{{ t(":total") }}</span>
         <span>{{ fmt(grandTotal) }}</span>
-        <template v-if="view?.prev">
-          <span :class="signClass(view.net)">{{ fmt(view.net, true) }}</span>
+        <template v-if="recent">
+          <span :class="signClass(recent.net)" :title="recent.title">{{
+            fmt(recent.net, true)
+          }}</span>
           <span
-            v-if="view.perHour != null"
-            :class="signClass(view.perHour)"
-            :title="t(':per_hour_title')"
-            >({{ fmt(view.perHour, true) }}{{ t(":per_hour") }})</span
+            v-if="recent.perHour != null"
+            :class="signClass(recent.perHour)"
+            :title="recent.title"
+            >({{ fmt(recent.perHour, true) }}{{ t(":per_hour") }})</span
           >
         </template>
       </div>
@@ -24,78 +26,108 @@
         {{ lastRead && !lastRead.tab ? t(":no_tab") : t(":hint") }}
       </div>
 
-      <template v-if="view">
-        <div class="flex items-baseline gap-2 border-t border-gray-700 pt-1">
-          <span class="capitalize">{{ view.tab.replaceAll("_", " ") }}</span>
-          <span>{{ fmt(view.total) }}</span>
-          <span class="ml-auto text-gray-500">{{ ago(view.at) }}</span>
+      <div v-if="view" class="flex gap-2 border-t border-gray-700 pt-1">
+        <!-- stored tabs: click to switch without reading the screen again -->
+        <div class="flex w-28 shrink-0 flex-col gap-px">
+          <button
+            v-for="entry in tabList"
+            :key="entry.tab"
+            class="flex flex-col rounded px-1.5 py-0.5 text-left"
+            :class="
+              entry.tab === view.tab
+                ? 'bg-gray-700'
+                : 'text-gray-400 hover:bg-gray-800'
+            "
+            @click="selectTab(entry.tab)"
+          >
+            <span class="truncate">{{ entry.label }}</span>
+            <span class="text-xs text-gray-500">{{ fmt(entry.total) }}</span>
+          </button>
         </div>
-        <div v-if="view.options.length > 1" class="flex items-center gap-2">
-          <span class="text-gray-400">{{ t(":snapshot") }}</span>
+
+        <div class="flex min-w-0 flex-1 flex-col gap-1">
+          <div class="flex items-baseline gap-2">
+            <span class="font-bold">{{ tabLabel(view.tab) }}</span>
+            <span>{{ fmt(view.total) }}</span>
+            <template v-if="view.prev">
+              <span :class="signClass(view.net)">{{
+                fmt(view.net, true)
+              }}</span>
+            </template>
+            <span class="ml-auto whitespace-nowrap text-gray-500">{{
+              ago(view.at)
+            }}</span>
+          </div>
           <select
-            class="flex-1 rounded bg-gray-800 px-1"
+            v-if="view.options.length > 1"
+            class="rounded bg-gray-800 px-1"
             :value="view.idx"
+            :title="t(':snapshot')"
             @change="pickSnapshot(view.tab, $event)"
           >
             <option v-for="opt in view.options" :key="opt.idx" :value="opt.idx">
               {{ opt.label }}
             </option>
           </select>
-        </div>
-        <div v-if="view.prev" class="text-gray-500">
-          {{
-            t(":vs_previous", [ago(view.prev.at), span(view.at - view.prev.at)])
-          }}
-        </div>
-        <div
-          v-if="unchanged && unchanged.tab === view.tab"
-          class="text-gray-400"
-        >
-          {{ t(":unchanged", [ago(unchanged.at)]) }}
-        </div>
-        <div v-if="hiddenSlots" class="text-orange-400">
-          {{ t(":hidden", [hiddenSlots]) }}
-        </div>
-        <div v-if="view.unnamed" class="text-gray-400">
-          {{ t(":unnamed", [view.unnamed]) }}
-        </div>
-        <div class="flex max-h-[50vh] flex-col overflow-y-auto">
+          <div v-if="view.prev" class="text-gray-500">
+            {{
+              t(":vs_previous", [
+                ago(view.prev.at),
+                span(view.at - view.prev.at),
+              ])
+            }}
+          </div>
           <div
-            v-for="row in view.rows"
-            :key="row.key"
-            class="flex items-center gap-2 py-0.5"
-            :class="{ 'opacity-50': row.count === 0 }"
+            v-if="unchanged && unchanged.tab === view.tab"
+            class="text-gray-400"
           >
-            <div class="h-6 w-6 shrink-0">
-              <img
-                v-if="row.icon"
-                :src="row.icon"
-                class="max-h-full max-w-full"
-              />
-            </div>
-            <span
-              class="flex-1 truncate"
-              :class="{ 'italic text-gray-500': !row.name }"
-              >{{ row.name ?? t(":unknown_slot", [row.key]) }}</span
+            {{ t(":unchanged", [ago(unchanged.at)]) }}
+          </div>
+          <div v-if="hiddenSlots" class="text-orange-400">
+            {{ t(":hidden", [hiddenSlots]) }}
+          </div>
+          <div v-if="view.unnamed" class="text-gray-400">
+            {{ t(":unnamed", [view.unnamed]) }}
+          </div>
+          <div class="flex max-h-[50vh] flex-col overflow-y-auto">
+            <div
+              v-for="row in view.rows"
+              :key="row.key"
+              class="flex items-center gap-2 py-0.5"
+              :class="{ 'opacity-50': row.count === 0 }"
             >
-            <span class="w-24 whitespace-nowrap text-right text-gray-400">
-              <span v-if="row.countDelta" :class="signClass(row.countDelta)"
-                >({{ row.countDelta > 0 ? "+" : "" }}{{ row.countDelta }})</span
+              <div class="h-6 w-6 shrink-0">
+                <img
+                  v-if="row.icon"
+                  :src="row.icon"
+                  class="max-h-full max-w-full"
+                />
+              </div>
+              <span
+                class="flex-1 truncate"
+                :class="{ 'italic text-gray-500': !row.name }"
+                >{{ row.name ?? t(":unknown_slot", [row.key]) }}</span
               >
-              ×{{ row.count }}
-            </span>
-            <span class="w-20 whitespace-nowrap text-right">{{
-              row.div != null ? fmt(row.div) : "—"
-            }}</span>
-            <span
-              v-if="view.prev"
-              class="w-20 whitespace-nowrap text-right"
-              :class="signClass(row.delta ?? 0)"
-              >{{ row.delta ? fmt(row.delta, true) : "" }}</span
-            >
+              <span class="w-24 whitespace-nowrap text-right text-gray-400">
+                <span v-if="row.countDelta" :class="signClass(row.countDelta)"
+                  >({{ row.countDelta > 0 ? "+" : ""
+                  }}{{ row.countDelta }})</span
+                >
+                ×{{ row.count }}
+              </span>
+              <span class="w-20 whitespace-nowrap text-right">{{
+                row.div != null ? fmt(row.div) : "—"
+              }}</span>
+              <span
+                v-if="view.prev"
+                class="w-20 whitespace-nowrap text-right"
+                :class="signClass(row.delta ?? 0)"
+                >{{ row.delta ? fmt(row.delta, true) : "" }}</span
+              >
+            </div>
           </div>
         </div>
-      </template>
+      </div>
     </div>
   </Widget>
 </template>
@@ -123,6 +155,7 @@ import type {
   WidgetSpec,
 } from "@/web/overlay/interfaces";
 import type { StashReadResult } from "@ipc/types";
+import { STASH_TAB_TYPES } from "@ipc/stash-tab-types";
 
 /** How long a read stays usable for naming slots by price-checking them. */
 const LABEL_WINDOW_MS = 10 * 60 * 1000;
@@ -199,6 +232,8 @@ export default defineComponent({
     const error = shallowRef<string | null>(null);
     /** set when the last read changed nothing and was not saved; `at` = latest snapshot */
     const unchanged = shallowRef<{ tab: string; at: number } | null>(null);
+    /** tab picked in the sidebar; a new read switches to the tab that was read */
+    const selectedTab = shallowRef<string | null>(null);
     /** per tab: index of the snapshot being viewed (default: the latest) */
     const viewIdx = ref<Record<string, number>>({});
     const now = shallowRef(Date.now());
@@ -213,6 +248,7 @@ export default defineComponent({
       unchanged.value = null;
       if (e.result?.tab) {
         const tab = e.result.tab;
+        selectedTab.value = tab;
         if (mergeRead(e.result)) {
           queuePricesFetch();
         } else {
@@ -335,9 +371,50 @@ export default defineComponent({
     }));
     const grandTotal = computed(() => grandTotalState.value.div);
 
-    /** The tab on screen at the last read, else the most recently read stored tab. */
+    /**
+     * Change across every tab snapshotted within the snapshot window of the most recent
+     * snapshot (any tab), each vs its own preceding snapshot. The rate is the sum of the
+     * per-tab rates, so tabs whose preceding snapshots are of different ages combine
+     * correctly.
+     */
+    const recent = computed(() => {
+      const cfg = props.config;
+      const windowMs =
+        (cfg.minSnapshotMinutes ?? DEFAULT_MIN_SNAPSHOT_MINUTES) * 60_000;
+      let newest = 0;
+      for (const snaps of Object.values(cfg.history)) {
+        newest = Math.max(newest, snaps[snaps.length - 1]?.at ?? 0);
+      }
+      let net = 0;
+      let perHour: number | null = null;
+      const tabs: string[] = [];
+      for (const tab of STASH_TAB_TYPES) {
+        const snaps = cfg.history[tab] ?? [];
+        if (snaps.length < 2) continue;
+        const cur = snaps[snaps.length - 1];
+        const prev = snaps[snaps.length - 2];
+        if (newest - cur.at > windowMs) continue;
+        const change = netChange(cur.slots, prev.slots);
+        net += change;
+        tabs.push(tabLabel(tab));
+        const hours = (cur.at - prev.at) / 3.6e6;
+        // too short an interval makes the rate meaningless
+        if (hours >= 1 / 60) perHour = (perHour ?? 0) + change / hours;
+      }
+      if (!tabs.length) return null;
+      return {
+        net,
+        perHour,
+        title: t(":per_hour_title", [tabs.join(", ")]),
+        // read the rate so this recomputes once prices (re)load
+        rate: xchgRate.value,
+      };
+    });
+
+    /** The tab picked in the sidebar (or last read), else the most recently read stored tab. */
     const viewTab = computed(() => {
-      if (lastRead.value?.tab) return lastRead.value.tab;
+      const picked = selectedTab.value;
+      if (picked && props.config.history[picked]?.length) return picked;
       let best: string | null = null;
       for (const [tab, state] of Object.entries(props.config.tabs)) {
         if (!best || state.readAt > props.config.tabs[best].readAt) best = tab;
@@ -384,7 +461,6 @@ export default defineComponent({
       );
 
       const net = prev ? netChange(cur.slots, prev.slots) : 0;
-      const hours = prev ? (cur.at - prev.at) / 3.6e6 : 0;
       return {
         tab,
         // read the rate so this recomputes once prices (re)load
@@ -396,8 +472,6 @@ export default defineComponent({
         rows,
         unnamed: rows.filter((r) => !r.name && r.count > 0).length,
         net,
-        // too short an interval makes the rate meaningless
-        perHour: prev && hours >= 1 / 60 ? net / hours : null,
         options: snapshots
           .map((s, i) => {
             const parts = [
@@ -422,6 +496,23 @@ export default defineComponent({
       if (v.idx !== (props.config.history[v.tab]?.length ?? 0) - 1) return 0;
       return read.slots.filter((s) => s.count === null).length;
     });
+
+    /** Stored tabs in stash-type order, with their latest value. */
+    const tabList = computed(() => {
+      return STASH_TAB_TYPES.filter((tab) => props.config.tabs[tab]).map(
+        (tab) => ({
+          tab,
+          label: tabLabel(tab),
+          total: valueOf(props.config.tabs[tab].slots),
+          // read the rate so this recomputes once prices (re)load
+          rate: xchgRate.value,
+        }),
+      );
+    });
+
+    function selectTab(tab: string) {
+      selectedTab.value = tab;
+    }
 
     function pickSnapshot(tab: string, e: Event) {
       viewIdx.value = {
@@ -471,8 +562,12 @@ export default defineComponent({
       lastRead,
       view,
       grandTotal,
+      recent,
       hiddenSlots,
       pickSnapshot,
+      tabList,
+      selectTab,
+      tabLabel,
       fmt,
       signClass,
       ago,
@@ -485,6 +580,12 @@ function sameCounts(a: Slots, b: Slots): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every((k) => b[k]?.count === a[k].count);
+}
+
+/** "socketables_soulcores" -> "Soulcores", "currency" -> "Currency" */
+function tabLabel(tab: string): string {
+  const name = tab.replace(/^socketables_/, "").replaceAll("_", " ");
+  return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 function clone<T>(v: T): T {

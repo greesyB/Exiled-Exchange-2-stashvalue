@@ -12,8 +12,8 @@ export const STASH_TAB_TYPES = [
   "expedition",
   "delirium",
   "socketables_runes",
+  "socketables_kalguuran",
   "socketables_augments",
   "socketables_soulcores",
   "socketables_idols",
-  "socketables_kalguuran",
 ] as const;

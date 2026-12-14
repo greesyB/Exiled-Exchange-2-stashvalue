@@ -305,11 +305,11 @@
     "snapshot": "Snapshot",
     "vs_previous": "Changes vs preceding snapshot ({0}, {1} earlier)",
     "per_hour": "/h",
-    "per_hour_title": "Change since the preceding snapshot, per hour, at current prices",
+    "per_hour_title": "Combined change of the tabs in the latest snapshot window ({0}), each vs its preceding snapshot, at current prices",
     "history": "Snapshots kept per tab type",
     "history_hint": "Older snapshots are dropped once a tab type has this many.",
-    "min_interval": "Minimum minutes between unchanged snapshots",
-    "min_interval_hint": "A read that finds nothing changed within this time is not saved as a new snapshot.",
+    "min_interval": "Snapshot window (minutes)",
+    "min_interval_hint": "A read that finds nothing changed within this window of the tab's latest snapshot is not saved as a new snapshot. Multiple tabs snapshotted within this window add together towards total revenue tracking.",
     "unchanged": "No change since the latest snapshot ({0}): not saved."
   },
   "notepad": {

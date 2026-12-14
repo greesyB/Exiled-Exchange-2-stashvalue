@@ -29,6 +29,11 @@ import {
 
 const RING = 12; // frame ring thickness used for matching
 const CELL_THRESHOLD = 0.85; // TM_CCORR_NORMED score for a frame hit
+// Once the layout is known, a slot whose frame was missed is re-checked at its expected
+// position with this looser threshold (dim frames at the panel edge score ~0.84). A tooltip
+// over a cell wipes out its frame entirely, so covered cells still fail this.
+const RECHECK_THRESHOLD = 0.8;
+const RECHECK_SLACK = 3; // px
 const PANEL_WIDTH = 900; // the stash panel lives at the left of the screen
 const LAYOUT_TOLERANCE = 6; // px slack when matching layout offsets
 export const MIN_LAYOUT_SCORE = 0.8; // recall needed to trust an unobstructed layout match
@@ -102,22 +107,31 @@ export class StashReader {
     const cells = this.detectCells(gray);
     const match = identifyLayout(cells);
     const slots: StashSlot[] = [];
+    let src: any = null;
     if (match) {
       const { layout, dx, dy } = match;
       for (const [rx, ry] of layout.signature) {
         const key = `${rx},${ry}`;
         const x = rx + dx;
         const y = ry + dy;
+        let seen = isDetected(cells, x, y);
+        if (!seen) {
+          src ??= grayMat(gray);
+          seen =
+            this.frameScoreAt(src, x, y) >= RECHECK_THRESHOLD &&
+            hasDarkMargin(gray, x, y);
+        }
         slots.push({
           key,
           name: layout.slots[key] ?? null,
           // a slot whose frame wasn't seen is covered (tooltip, cursor item): don't guess
-          count: isDetected(cells, x, y) ? this.readCount(image, x, y) : null,
+          count: seen ? this.readCount(image, x, y) : null,
           x,
           y,
         });
       }
     }
+    src?.delete();
     return {
       tab: match ? match.layout.name : null,
       score: match ? match.recall : 0,
@@ -126,6 +140,24 @@ export class StashReader {
       slots,
       elapsed: performance.now() - started,
     };
+  }
+
+  /** Best frame score (any frame style) within RECHECK_SLACK px of a cell origin. */
+  private frameScoreAt(src: any, x: number, y: number): number {
+    let best = 0;
+    for (const t of this.frames) {
+      const x0 = x - RECHECK_SLACK;
+      const y0 = y - RECHECK_SLACK;
+      const w = t.size + 2 * RECHECK_SLACK;
+      if (x0 < 0 || y0 < 0 || x0 + w > src.cols || y0 + w > src.rows) continue;
+      const roi = src.roi(new cv.Rect(x0, y0, w, w));
+      const res = new cv.Mat();
+      cv.matchTemplate(roi, t.mat, res, cv.TM_CCORR_NORMED, t.mask);
+      best = Math.max(best, cv.minMaxLoc(res).maxVal as number);
+      res.delete();
+      roi.delete();
+    }
+    return best;
   }
 
   /** Top-left corners of every cell frame in the stash panel, sorted row-major. */
@@ -205,6 +237,12 @@ export class StashReader {
 }
 
 export { DIGIT_W, DIGIT_H };
+
+function grayMat(gray: GrayImage): any {
+  const src = new cv.Mat(gray.height, gray.width, cv.CV_8UC1);
+  src.data.set(gray.data);
+  return src;
+}
 
 export function toGray(image: ImageData): GrayImage {
   const out = new Uint8Array(image.width * image.height);
