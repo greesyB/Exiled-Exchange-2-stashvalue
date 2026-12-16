@@ -232,7 +232,10 @@ export class StashReader {
       if (!m || m.score < 0.5) return null;
       text += m.digit;
     }
-    return Number(text);
+    // large stacks are drawn abbreviated, e.g. "19K" for 19,000-19,999: count the thousands
+    const k = /^(\d+)K$/.exec(text);
+    if (k) return Number(k[1]) * 1000;
+    return /^\d+$/.test(text) ? Number(text) : null;
   }
 }
 

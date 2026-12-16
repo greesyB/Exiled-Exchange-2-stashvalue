@@ -17,6 +17,8 @@ export interface Box {
   w: number;
   h: number;
   area: number;
+  /** share of the pixels around the glyph that are dark (digits have a black outline) */
+  outline?: number;
 }
 
 /**
@@ -45,9 +47,13 @@ export function extractGlyphs(
     }
   }
 
-  const boxes = connectedBoxes(white, w, h).filter(
+  const label = new Int32Array(w * h);
+  const boxes = connectedBoxes(white, w, h, label).filter(
     (b) => b.h >= 12 && b.h <= 32 && b.area >= 20,
   );
+  for (const b of boxes) {
+    b.outline = outlineRatio(image, rx, ry, w, h, label, b);
+  }
   boxes.sort((a, b) => a.x - b.x || a.y - b.y);
   if (debug) debug.push(...boxes);
 
@@ -63,6 +69,7 @@ export function extractGlyphs(
     } else if (
       b.x <= run[run.length - 1].x + run[run.length - 1].w + 6 &&
       digitShaped(b) &&
+      b.outline! >= MIN_OUTLINE &&
       Math.abs(b.y - run[0].y) <= 3 &&
       Math.abs(b.h - run[0].h) <= 3
     ) {
@@ -90,6 +97,47 @@ export function extractGlyphs(
 }
 
 const MAX_DIGIT_W = 12;
+// Stack counts are drawn white with a black outline; white highlights in item art (e.g.
+// the sparkles on unique runes) are surrounded by bright colour instead.
+const MIN_OUTLINE = 0.35; // digits measure 0.55-0.85, art sparkles under 0.15
+const DARK = 110;
+
+/** Share of the non-white pixels touching component `b` that are dark. */
+function outlineRatio(
+  image: ImageData,
+  rx: number,
+  ry: number,
+  w: number,
+  h: number,
+  label: Int32Array,
+  b: Box & { id: number },
+): number {
+  let dark = 0;
+  let total = 0;
+  for (let y = Math.max(0, b.y - 1); y <= Math.min(h - 1, b.y + b.h); y++) {
+    for (let x = Math.max(0, b.x - 1); x <= Math.min(w - 1, b.x + b.w); x++) {
+      if (label[y * w + x]) continue; // white: this or another component
+      let touches = false;
+      for (let dy = -1; dy <= 1 && !touches; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          if (label[ny * w + nx] === b.id) {
+            touches = true;
+            break;
+          }
+        }
+      }
+      if (!touches) continue;
+      const j = ((ry + y) * image.width + rx + x) * 4;
+      total++;
+      const max = Math.max(image.data[j], image.data[j + 1], image.data[j + 2]);
+      if (max < DARK) dark++;
+    }
+  }
+  return total ? dark / total : 0;
+}
 const MAX_DIGIT_H = 20;
 
 function digitShaped(b: Box): boolean {
@@ -97,9 +145,13 @@ function digitShaped(b: Box): boolean {
 }
 
 /** 8-connected components of non-zero pixels, as bounding boxes with pixel area. */
-function connectedBoxes(mask: Uint8Array, w: number, h: number): Box[] {
-  const label = new Int32Array(w * h);
-  const boxes: Box[] = [];
+function connectedBoxes(
+  mask: Uint8Array,
+  w: number,
+  h: number,
+  label: Int32Array,
+): Array<Box & { id: number }> {
+  const boxes: Array<Box & { id: number }> = [];
   const stack: number[] = [];
   for (let start = 0; start < mask.length; start++) {
     if (!mask[start] || label[start]) continue;
@@ -134,7 +186,7 @@ function connectedBoxes(mask: Uint8Array, w: number, h: number): Box[] {
         }
       }
     }
-    boxes.push({ x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, area });
+    boxes.push({ id, x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, area });
   }
   return boxes;
 }
