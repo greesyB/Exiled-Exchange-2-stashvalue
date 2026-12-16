@@ -262,10 +262,8 @@ export class Shortcuts {
 
             const pressTime = Date.now();
             const imageData = this.poeWindow.screenshot();
-            // Like the price checker's focus mode: the widget takes focus, and clicking back
-            // into the game hides it. Only after the capture, so the overlay isn't in it.
+            // Open the overlay to show the result; only after the capture, so it isn't in it.
             this.overlay.assertOverlayActive();
-            this.overlay.confirmOverlayActive("StashRead");
             this.ocrWorker
               .readStashTab({
                 width: this.poeWindow.bounds.width,

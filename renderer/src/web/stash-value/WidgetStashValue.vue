@@ -83,8 +83,11 @@
           >
             {{ t(":unchanged", [ago(unchanged.at)]) }}
           </div>
-          <div v-if="hiddenSlots" class="text-orange-400">
-            {{ t(":hidden", [hiddenSlots]) }}
+          <div v-if="missedSlots.covered" class="text-orange-400">
+            {{ t(":hidden", [missedSlots.covered]) }}
+          </div>
+          <div v-if="missedSlots.unreadable" class="text-orange-400">
+            {{ t(":unreadable", [missedSlots.unreadable]) }}
           </div>
           <div v-if="view.unnamed" class="text-gray-400">
             {{ t(":unnamed", [view.unnamed]) }}
@@ -113,11 +116,16 @@
                   >({{ row.countDelta > 0 ? "+" : ""
                   }}{{ row.countDelta }})</span
                 >
-                ×{{ row.count }}
+                <span :title="row.approx ? t(':approx_title') : undefined"
+                  >×{{ row.count }}{{ row.approx ? "+" : "" }}</span
+                >
               </span>
-              <span class="w-20 whitespace-nowrap text-right">{{
-                row.div != null ? fmt(row.div) : "—"
-              }}</span>
+              <span
+                class="w-20 whitespace-nowrap text-right"
+                :title="row.approx ? t(':approx_title') : undefined"
+                >{{ row.div != null ? fmt(row.div) : "—"
+                }}{{ row.approx && row.div != null ? "+" : "" }}</span
+              >
               <span
                 v-if="view.prev"
                 class="w-20 whitespace-nowrap text-right"
@@ -150,13 +158,17 @@ import { usePoeninja, displayRounding } from "@/web/background/Prices";
 import { ITEM_BY_REF } from "@/assets/data";
 import { useI18nNs } from "@/web/i18n";
 import type {
-  StashValueSnapshot,
   StashValueWidget,
   WidgetManager,
   WidgetSpec,
 } from "@/web/overlay/interfaces";
 import type { StashReadResult } from "@ipc/types";
 import { STASH_TAB_TYPES } from "@ipc/stash-tab-types";
+import {
+  useStashHistory,
+  type StashHistoryData,
+  type StashSnapshot,
+} from "./history";
 
 /** How long a read stays usable for naming slots by price-checking them. */
 const LABEL_WINDOW_MS = 10 * 60 * 1000;
@@ -168,6 +180,8 @@ interface Row {
   name: string | null;
   icon: string | null;
   count: number;
+  /** count shown abbreviated in game ("19K"): a lower bound */
+  approx: boolean;
   /** count change vs the preceding snapshot */
   countDelta: number;
   /** value in divines at current prices, null if unpriced */
@@ -175,8 +189,6 @@ interface Row {
   /** value change vs the preceding snapshot at current prices, null if unpriced */
   delta: number | null;
 }
-
-type Slots = StashValueSnapshot["slots"];
 
 export default defineComponent({
   widget: {
@@ -198,14 +210,13 @@ export default defineComponent({
     const { t } = useI18nNs("stash_value");
     const { findPriceByQuery, autoCurrency, queuePricesFetch, pricesVersion } =
       usePoeninja();
+    const store = useStashHistory();
 
     if (props.config.wmFlags[0] === "uninitialized") {
       // Centre-top: clear of the stash panel (left) so the widget never ends up in the
       // screenshot that is being read.
       props.config.anchor = { pos: "tc", x: 50, y: 12 };
       props.config.readKey = null;
-      props.config.tabs = {};
-      props.config.slotNames = {};
       wm.show(props.config.wmId);
     }
     // Stays open (alongside other widgets) until closed with ×, but is only drawn while the
@@ -217,14 +228,55 @@ export default defineComponent({
       props.config.wmZorder = null; // from an earlier version; bringToTop assigns one
     }
     props.config.wmTitle ||= "Stash Value";
-    props.config.history ??= {};
     props.config.historyLimit ??= {};
     props.config.minSnapshotMinutes ??= DEFAULT_MIN_SNAPSHOT_MINUTES;
-    for (const [tab, state] of Object.entries(props.config.tabs)) {
-      // configs from before history existed: seed it with the stored state
-      props.config.history[tab] ??= [
-        { at: state.readAt, slots: clone(state.slots) },
-      ];
+    store.load().then((data) => migrateLegacy(data));
+    // apply lowered snapshot limits once settings are saved (the config is replaced then)
+    watch(
+      () => props.config.historyLimit,
+      (limits) => {
+        for (const [tab, limit] of Object.entries(limits ?? {})) {
+          store.trim(tab, limit);
+        }
+      },
+      { immediate: true },
+    );
+
+    /** Move snapshots kept in the config by earlier versions into the history file. */
+    function migrateLegacy(data: StashHistoryData) {
+      const cfg = props.config;
+      if (!cfg.history && !cfg.tabs && !cfg.slotNames) return;
+      const legacy = { ...cfg.history };
+      for (const [tab, state] of Object.entries(cfg.tabs ?? {})) {
+        // configs from before history existed: the stored state is the only snapshot
+        legacy[tab] ??= [{ at: state.readAt, slots: state.slots }];
+      }
+      for (const [tab, snaps] of Object.entries(legacy)) {
+        const names = (data.names[tab] ??= {});
+        const known = new Set((data.history[tab] ?? []).map((s) => s.at));
+        const added: StashSnapshot[] = [];
+        for (const snap of snaps) {
+          const counts: Record<string, number> = {};
+          for (const [key, slot] of Object.entries(snap.slots)) {
+            counts[key] = slot.count;
+            if (slot.name) names[key] ??= slot.name;
+          }
+          if (!known.has(snap.at)) added.push({ at: snap.at, counts });
+        }
+        data.history[tab] = [...(data.history[tab] ?? []), ...added].sort(
+          (a, b) => a.at - b.at,
+        );
+      }
+      for (const [tab, learned] of Object.entries(cfg.slotNames ?? {})) {
+        data.learned[tab] = { ...learned, ...data.learned[tab] };
+      }
+      // drop the config copy only once the history file has it
+      store.save().then((ok) => {
+        if (!ok) return;
+        delete props.config.history;
+        delete props.config.tabs;
+        delete props.config.slotNames;
+      });
     }
 
     const lastRead = shallowRef<(StashReadResult & { at: number }) | null>(
@@ -240,33 +292,38 @@ export default defineComponent({
     /** clock for the "ago" labels; advanced only when a visible label would change */
     const now = shallowRef(Date.now());
 
-    const readHandler = MainProcess.onEvent("MAIN->CLIENT::stash-read", (e) => {
-      now.value = Date.now();
-      error.value = e.error;
-      lastRead.value = e.result ? { ...e.result, at: Date.now() } : null;
-      unchanged.value = null;
-      if (e.result?.tab) {
-        const tab = e.result.tab;
-        selectedTab.value = tab;
-        if (mergeRead(e.result)) {
-          queuePricesFetch();
-        } else {
-          const history = props.config.history[tab];
-          unchanged.value = { tab, at: history[history.length - 1].at };
+    const readHandler = MainProcess.onEvent(
+      "MAIN->CLIENT::stash-read",
+      async (e) => {
+        const data = await store.load();
+        now.value = Date.now();
+        error.value = e.error;
+        lastRead.value = e.result ? { ...e.result, at: Date.now() } : null;
+        unchanged.value = null;
+        if (e.result?.tab) {
+          const tab = e.result.tab;
+          selectedTab.value = tab;
+          if (mergeRead(data, e.result)) {
+            queuePricesFetch();
+          } else {
+            const history = data.history[tab];
+            unchanged.value = { tab, at: history[history.length - 1].at };
+          }
+          // back to viewing the latest snapshot
+          viewIdx.value = Object.fromEntries(
+            Object.entries(viewIdx.value).filter(([k]) => k !== tab),
+          );
         }
-        // back to viewing the latest snapshot
-        viewIdx.value = Object.fromEntries(
-          Object.entries(viewIdx.value).filter(([k]) => k !== tab),
-        );
-      }
-      wm.show(props.config.wmId);
-      wm.bringToTop(props.config.wmId);
-    });
+        wm.show(props.config.wmId);
+        wm.bringToTop(props.config.wmId);
+      },
+    );
 
     // Price-checking an item while its stash tab is open names the slot under the cursor.
     const itemHandler = MainProcess.onEvent("MAIN->CLIENT::item-text", (e) => {
       const read = lastRead.value;
-      if (!read?.tab || Date.now() - read.at > LABEL_WINDOW_MS) return;
+      const data = store.data.value;
+      if (!data || !read?.tab || Date.now() - read.at > LABEL_WINDOW_MS) return;
       const name = itemNameFromClipboard(e.clipboard);
       if (!name) return;
       const ratio = window.devicePixelRatio || 1;
@@ -276,18 +333,10 @@ export default defineComponent({
         (s) => px >= s.x + 4 && px < s.x + 78 && py >= s.y + 4 && py < s.y + 78,
       );
       if (!slot) return;
-      const cfg = props.config;
-      const names = (cfg.slotNames[read.tab] ??= {});
-      if (names[slot.key] === name) return;
-      names[slot.key] = name;
-      // apply to the current state and every kept snapshot of this tab
-      for (const snap of [
-        cfg.tabs[read.tab],
-        ...(cfg.history[read.tab] ?? []),
-      ]) {
-        const stored = snap?.slots[slot.key];
-        if (stored) stored.name = name;
-      }
+      const learned = (data.learned[read.tab] ??= {});
+      if (learned[slot.key] === name) return;
+      learned[slot.key] = name;
+      store.save();
     });
 
     onUnmounted(() => {
@@ -297,47 +346,56 @@ export default defineComponent({
     });
 
     /**
-     * Fold a read into the tab's state and save it as a snapshot. Returns false (and
-     * changes nothing) when no count changed and the latest snapshot is younger than
+     * Fold a read into the tab's history as a new snapshot. Returns false (and changes
+     * nothing) when no count changed and the latest snapshot is younger than
      * `minSnapshotMinutes`.
      */
-    function mergeRead(read: StashReadResult): boolean {
+    function mergeRead(data: StashHistoryData, read: StashReadResult): boolean {
       const cfg = props.config;
-      const tabName = read.tab!;
-      const prevSlots = cfg.tabs[tabName]?.slots ?? {};
-      const learned = cfg.slotNames[tabName] ?? {};
-      const merged = { ...prevSlots };
+      const tab = read.tab!;
+      const history = (data.history[tab] ??= []);
+      const latest = history[history.length - 1] as StashSnapshot | undefined;
+      const merged: Record<string, number> = { ...latest?.counts };
+      const approx = new Set(latest?.approx);
+      const names = (data.names[tab] ??= {});
       for (const s of read.slots) {
-        const name = learned[s.key] ?? s.name;
-        // unreadable slots (covered by a tooltip) keep their previous count
-        if (s.count === null) {
-          if (merged[s.key]) merged[s.key] = { ...merged[s.key], name };
-          continue;
-        }
-        merged[s.key] = { name, count: s.count };
+        if (s.name && names[s.key] !== s.name) names[s.key] = s.name;
+        // unreadable slots (covered or unrecognised digits) keep their previous count
+        if (s.count === null) continue;
+        merged[s.key] = s.count;
+        if (s.approx) approx.add(s.key);
+        else approx.delete(s.key);
       }
-      const slots = Object.fromEntries(
-        Object.entries(merged).filter(([, v]) => v.count > 0),
+      // empty slots are left out
+      const counts = Object.fromEntries(
+        Object.entries(merged).filter(([, n]) => n > 0),
       );
+      for (const key of approx) if (!counts[key]) approx.delete(key);
 
-      const history = (cfg.history[tabName] ??= []);
-      const latest = history[history.length - 1];
       const minMs =
         (cfg.minSnapshotMinutes ?? DEFAULT_MIN_SNAPSHOT_MINUTES) * 60_000;
       if (
         latest &&
         Date.now() - latest.at < minMs &&
-        sameCounts(latest.slots, slots)
+        sameCounts(latest.counts, counts)
       ) {
+        // no new snapshot, but keep what is known about the counts current (e.g. a stack
+        // first read as "19K" by a reader that didn't flag abbreviations)
+        const known = [...approx].sort();
+        if (known.join() !== [...(latest.approx ?? [])].sort().join()) {
+          if (known.length) latest.approx = known;
+          else delete latest.approx;
+          store.save();
+        }
         return false;
       }
 
-      const tab = (cfg.tabs[tabName] ??= { slots: {}, readAt: 0 });
-      tab.slots = slots;
-      tab.readAt = Date.now();
-      history.push({ at: tab.readAt, slots: clone(slots) });
-      const limit = cfg.historyLimit[tabName] ?? DEFAULT_HISTORY_LIMIT;
+      const snapshot: StashSnapshot = { at: Date.now(), counts };
+      if (approx.size) snapshot.approx = [...approx];
+      history.push(snapshot);
+      const limit = cfg.historyLimit[tab] ?? DEFAULT_HISTORY_LIMIT;
       if (history.length > limit) history.splice(0, history.length - limit);
+      store.save();
       return true;
     }
 
@@ -360,25 +418,34 @@ export default defineComponent({
       return p;
     }
 
-    function valueOf(slots: Slots): number {
+    function valueOf(tab: string, snap: StashSnapshot): number {
       let sum = 0;
-      for (const { name, count } of Object.values(slots)) {
-        const p = unitPrice(name);
+      for (const [key, count] of Object.entries(snap.counts)) {
+        const p = unitPrice(store.nameOf(tab, key));
         if (p != null) sum += p * count;
       }
       return sum;
     }
 
-    /** Value change of `cur` over `prev`, at current prices. */
-    function netChange(cur: Slots, prev: Slots): number {
-      return valueOf(cur) - valueOf(prev);
-    }
+    /** tab -> its snapshots, oldest first; only tabs with at least one */
+    const histories = computed(() => {
+      const history = store.data.value?.history ?? {};
+      return STASH_TAB_TYPES.filter((tab) => history[tab]?.length).map(
+        (tab) => [tab, history[tab]] as const,
+      );
+    });
+
+    /** Stored tabs in stash-type order, with their latest value. */
+    const tabList = computed(() =>
+      histories.value.map(([tab, snaps]) => ({
+        tab,
+        label: tabLabel(tab),
+        total: valueOf(tab, snaps[snaps.length - 1]),
+      })),
+    );
 
     const grandTotal = computed(() =>
-      Object.values(props.config.tabs).reduce(
-        (a, t) => a + valueOf(t.slots),
-        0,
-      ),
+      tabList.value.reduce((a, entry) => a + entry.total, 0),
     );
 
     /**
@@ -388,23 +455,22 @@ export default defineComponent({
      * correctly.
      */
     const recent = computed(() => {
-      const cfg = props.config;
       const windowMs =
-        (cfg.minSnapshotMinutes ?? DEFAULT_MIN_SNAPSHOT_MINUTES) * 60_000;
+        (props.config.minSnapshotMinutes ?? DEFAULT_MIN_SNAPSHOT_MINUTES) *
+        60_000;
       let newest = 0;
-      for (const snaps of Object.values(cfg.history)) {
-        newest = Math.max(newest, snaps[snaps.length - 1]?.at ?? 0);
+      for (const [, snaps] of histories.value) {
+        newest = Math.max(newest, snaps[snaps.length - 1].at);
       }
       let net = 0;
       let perHour: number | null = null;
       const tabs: string[] = [];
-      for (const tab of STASH_TAB_TYPES) {
-        const snaps = cfg.history[tab] ?? [];
+      for (const [tab, snaps] of histories.value) {
         if (snaps.length < 2) continue;
         const cur = snaps[snaps.length - 1];
         const prev = snaps[snaps.length - 2];
         if (newest - cur.at > windowMs) continue;
-        const change = netChange(cur.slots, prev.slots);
+        const change = valueOf(tab, cur) - valueOf(tab, prev);
         net += change;
         tabs.push(tabLabel(tab));
         const hours = (cur.at - prev.at) / 3.6e6;
@@ -422,10 +488,16 @@ export default defineComponent({
     /** The tab picked in the sidebar (or last read), else the most recently read stored tab. */
     const viewTab = computed(() => {
       const picked = selectedTab.value;
-      if (picked && props.config.history[picked]?.length) return picked;
+      if (picked && histories.value.some(([tab]) => tab === picked))
+        return picked;
       let best: string | null = null;
-      for (const [tab, state] of Object.entries(props.config.tabs)) {
-        if (!best || state.readAt > props.config.tabs[best].readAt) best = tab;
+      let bestAt = -1;
+      for (const [tab, snaps] of histories.value) {
+        const at = snaps[snaps.length - 1].at;
+        if (at > bestAt) {
+          best = tab;
+          bestAt = at;
+        }
       }
       return best;
     });
@@ -436,8 +508,8 @@ export default defineComponent({
      */
     const snapshotSummaries = computed(() => {
       const tab = viewTab.value;
-      const snapshots = tab ? (props.config.history[tab] ?? []) : [];
-      const totals = snapshots.map((s) => valueOf(s.slots));
+      const snapshots = tab ? (store.data.value?.history[tab] ?? []) : [];
+      const totals = snapshots.map((s) => valueOf(tab!, s));
       return snapshots
         .map((s, i) => ({
           idx: i,
@@ -450,30 +522,30 @@ export default defineComponent({
 
     const view = computed(() => {
       const tab = viewTab.value;
-      const snapshots = tab ? (props.config.history[tab] ?? []) : [];
+      const snapshots = tab ? (store.data.value?.history[tab] ?? []) : [];
       if (!tab || !snapshots.length) return null;
       const latest = snapshots.length - 1;
       const idx = Math.min(viewIdx.value[tab] ?? latest, latest);
       // each snapshot is compared with the one just before it
       const cur = snapshots[idx];
       const prev = idx > 0 ? snapshots[idx - 1] : null;
+      const approx = new Set(cur.approx);
 
       const keys = new Set([
-        ...Object.keys(cur.slots),
-        ...Object.keys(prev?.slots ?? {}),
+        ...Object.keys(cur.counts),
+        ...Object.keys(prev?.counts ?? {}),
       ]);
       const rows: Row[] = [...keys].map((key) => {
-        const a = cur.slots[key];
-        const b = prev?.slots[key];
-        const name = a?.name ?? b?.name ?? null;
-        const count = a?.count ?? 0;
-        const countDelta = prev ? count - (b?.count ?? 0) : 0;
+        const name = store.nameOf(tab, key);
+        const count = cur.counts[key] ?? 0;
+        const countDelta = prev ? count - (prev.counts[key] ?? 0) : 0;
         const p = unitPrice(name);
         return {
           key,
           name,
           icon: name ? (ITEM_BY_REF("ITEM", name)?.[0]?.icon ?? null) : null,
           count,
+          approx: approx.has(key),
           countDelta,
           div: p != null ? p * count : null,
           delta: p != null ? p * countDelta : null,
@@ -522,8 +594,9 @@ export default defineComponent({
       if (!wm.active.value) return;
       const t0 = Date.now();
       let next = Infinity;
-      for (const at of shownTimes.value)
+      for (const at of shownTimes.value) {
         next = Math.min(next, nextLabelChange(at, t0));
+      }
       if (next === Infinity) return;
       tickTimer = setTimeout(() => {
         now.value = Date.now();
@@ -537,24 +610,20 @@ export default defineComponent({
     watch(shownTimes, scheduleTick);
     scheduleTick();
 
-    const hiddenSlots = computed(() => {
+    /** Slots of the last read that kept their previous count, by reason. */
+    const missedSlots = computed(() => {
       const read = lastRead.value;
       const v = view.value;
+      const none = { covered: 0, unreadable: 0 };
       // only meaningful while looking at the snapshot that read was merged into
-      if (!read || !v || read.tab !== v.tab) return 0;
-      if (v.idx !== (props.config.history[v.tab]?.length ?? 0) - 1) return 0;
-      return read.slots.filter((s) => s.count === null).length;
-    });
-
-    /** Stored tabs in stash-type order, with their latest value. */
-    const tabList = computed(() => {
-      return STASH_TAB_TYPES.filter((tab) => props.config.tabs[tab]).map(
-        (tab) => ({
-          tab,
-          label: tabLabel(tab),
-          total: valueOf(props.config.tabs[tab].slots),
-        }),
-      );
+      if (!read || !v || read.tab !== v.tab) return none;
+      if (v.idx !== v.options.length - 1) return none;
+      for (const s of read.slots) {
+        if (s.count !== null) continue;
+        if (s.unreadable) none.unreadable++;
+        else none.covered++;
+      }
+      return none;
     });
 
     function selectTab(tab: string) {
@@ -610,7 +679,7 @@ export default defineComponent({
       view,
       grandTotal,
       recent,
-      hiddenSlots,
+      missedSlots,
       pickSnapshot,
       tabList,
       selectTab,
@@ -637,20 +706,19 @@ function nextLabelChange(at: number, t: number): number {
   return at + (Math.floor(age / 3_600_000) + 1) * 3_600_000;
 }
 
-function sameCounts(a: Slots, b: Slots): boolean {
+function sameCounts(
+  a: Record<string, number>,
+  b: Record<string, number>,
+): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((k) => b[k]?.count === a[k].count);
+  return keys.every((k) => b[k] === a[k]);
 }
 
 /** "socketables_soulcores" -> "Soulcores", "currency" -> "Currency" */
 function tabLabel(tab: string): string {
   const name = tab.replace(/^socketables_/, "").replaceAll("_", " ");
   return name.charAt(0).toUpperCase() + name.slice(1);
-}
-
-function clone<T>(v: T): T {
-  return JSON.parse(JSON.stringify(v));
 }
 
 function itemNameFromClipboard(text: string): string | null {

@@ -41,7 +41,13 @@
       <p class="pl-4 text-gray-500">{{ t("stash_value.min_interval_hint") }}</p>
     </div>
     <button class="btn self-start" @click="forget">
-      {{ t("stash_value.forget") }}
+      {{
+        t(
+          confirmingForget
+            ? "stash_value.forget_confirm"
+            : "stash_value.forget",
+        )
+      }}
     </button>
   </div>
 </template>
@@ -53,7 +59,7 @@ export default {
 </script>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import { configProp, _configModelValue } from "../settings/utils.js";
 import type { StashValueWidget } from "@/web/overlay/interfaces";
@@ -63,6 +69,7 @@ import {
   DEFAULT_MIN_SNAPSHOT_MINUTES,
 } from "./WidgetStashValue.vue";
 import { STASH_TAB_TYPES } from "@ipc/stash-tab-types";
+import { useStashHistory } from "./history";
 
 const props = defineProps(configProp<StashValueWidget>());
 const { t } = useI18n();
@@ -81,14 +88,11 @@ function setLimit(tab: string, e: Event) {
   const n = Math.round(Number((e.target as HTMLInputElement).value));
   if (!Number.isFinite(n)) return;
   const limit = Math.min(500, Math.max(2, n));
+  // older snapshots are trimmed by the widget once the settings are saved
   props.configWidget.historyLimit = {
     ...props.configWidget.historyLimit,
     [tab]: limit,
   };
-  const history = props.configWidget.history?.[tab];
-  if (history && history.length > limit) {
-    history.splice(0, history.length - limit);
-  }
 }
 
 function setMinInterval(e: Event) {
@@ -97,8 +101,18 @@ function setMinInterval(e: Event) {
   props.configWidget.minSnapshotMinutes = Math.min(120, Math.max(0, n));
 }
 
+// History lives outside the config, so forgetting acts at once (not on Save): ask twice.
+const confirmingForget = shallowRef(false);
 function forget() {
-  props.configWidget.tabs = {};
-  props.configWidget.history = {};
+  if (!confirmingForget.value) {
+    confirmingForget.value = true;
+    return;
+  }
+  confirmingForget.value = false;
+  useStashHistory()
+    .load()
+    .then(() => {
+      useStashHistory().forget();
+    });
 }
 </script>

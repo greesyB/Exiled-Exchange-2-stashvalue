@@ -210,8 +210,12 @@ export interface StashReadSlot {
   key: string;
   /** item name if the layout knows it */
   name: string | null;
-  /** 0 = empty, null = unreadable (covered by a tooltip or cursor item) */
+  /** 0 = empty, null = not read: covered (tooltip, cursor item) or `unreadable` */
   count: number | null;
+  /** the cell was visible but its digits could not be recognised */
+  unreadable?: boolean;
+  /** count shown abbreviated ("19K"): the true count is up to 999 more */
+  approx?: boolean;
   /** cell top-left in game window coordinates */
   x: number;
   y: number;

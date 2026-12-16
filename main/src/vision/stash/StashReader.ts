@@ -35,6 +35,10 @@ const CELL_THRESHOLD = 0.85; // TM_CCORR_NORMED score for a frame hit
 const RECHECK_THRESHOLD = 0.8;
 const RECHECK_SLACK = 3; // px
 const PANEL_WIDTH = 900; // the stash panel lives at the left of the screen
+// Every layout's cells lie between y=183 and y=997 at 2560x1440; matching only this band
+// (with margin) skips the tab bar and the area below the stash.
+const GRID_TOP = 150;
+const GRID_BOTTOM = 1110;
 const LAYOUT_TOLERANCE = 6; // px slack when matching layout offsets
 export const MIN_LAYOUT_SCORE = 0.8; // recall needed to trust an unobstructed layout match
 // a partly covered tab (tooltip) is accepted with less recall if the match is unambiguous
@@ -134,11 +138,14 @@ export class StashReader {
             this.frameScoreAt(src, x, y) >= RECHECK_THRESHOLD &&
             hasDarkMargin(gray, x, y);
         }
+        // a slot whose frame wasn't seen is covered (tooltip, cursor item): don't guess
+        const read = seen ? this.readCount(image, x, y) : null;
         slots.push({
           key,
           name: layout.slots[key] ?? null,
-          // a slot whose frame wasn't seen is covered (tooltip, cursor item): don't guess
-          count: seen ? this.readCount(image, x, y) : null,
+          count: read ? read.count : null,
+          ...(read && read.count === null ? { unreadable: true } : {}),
+          ...(read?.approx ? { approx: true } : {}),
           x,
           y,
         });
@@ -178,34 +185,32 @@ export class StashReader {
   /** Top-left corners of every cell frame in the stash panel, sorted row-major. */
   detectCells(gray: GrayImage): Array<[number, number]> {
     const panelW = Math.min(PANEL_WIDTH, gray.width);
-    const src = new cv.Mat(gray.height, gray.width, cv.CV_8UC1);
-    src.data.set(gray.data);
-    const panel = src.roi(new cv.Rect(0, 0, panelW, gray.height));
+    // only the band where stash grids are drawn; results are offset back by `top`
+    const top = Math.min(GRID_TOP, gray.height);
+    const bandH = Math.min(GRID_BOTTOM, gray.height) - top;
+    if (bandH <= 0) return [];
+    const src = grayMat(gray);
+    const panel = src.roi(new cv.Rect(0, top, panelW, bandH));
 
     // best score per position across all frame styles, and the frame size that produced it
-    let best: Float32Array | null = null;
-    let bestSize: Int32Array | null = null;
-    let resW = 0;
-    let resH = 0;
+    const resW = panelW;
+    const best = new Float32Array(resW * bandH);
+    const bestSize = new Int32Array(resW * bandH);
     const res = new cv.Mat();
     for (const t of this.frames) {
       cv.matchTemplate(panel, t.mat, res, cv.TM_CCORR_NORMED, t.mask);
-      if (!best) {
-        // the smallest template gives the largest result; size buffers to the first result
-        // and only compare inside each result's bounds
-        resW = panelW;
-        resH = gray.height;
-        best = new Float32Array(resW * resH);
-        bestSize = new Int32Array(resW * resH);
-      }
+      // read the Mat's size once: each property access crosses into wasm, and doing it per
+      // pixel cost ~40 ms per frame style
+      const rows: number = res.rows;
+      const cols: number = res.cols;
       const r = res.data32F as Float32Array;
-      for (let y = 0; y < res.rows; y++) {
-        for (let x = 0; x < res.cols; x++) {
-          const v = r[y * res.cols + x];
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const v = r[y * cols + x];
           const i = y * resW + x;
           if (v > best[i]) {
             best[i] = v;
-            bestSize![i] = t.size;
+            bestSize[i] = t.size;
           }
         }
       }
@@ -213,13 +218,14 @@ export class StashReader {
     res.delete();
     panel.delete();
     src.delete();
-    if (!best) return [];
 
     const cands: Array<[number, number, number, number]> = [];
-    for (let y = 0; y < resH; y++) {
+    for (let y = 0; y < bandH; y++) {
       for (let x = 0; x < resW; x++) {
         const v = best[y * resW + x];
-        if (v >= CELL_THRESHOLD) cands.push([v, x, y, bestSize![y * resW + x]]);
+        if (v >= CELL_THRESHOLD) {
+          cands.push([v, x, y + top, bestSize[y * resW + x]]);
+        }
       }
     }
     cands.sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
@@ -238,19 +244,24 @@ export class StashReader {
     return keep.map(([x, y]) => [x, y]);
   }
 
-  readCount(image: ImageData, x: number, y: number): number | null {
+  /** Stack count drawn in a cell: 0 if none, null if the digits can't be read. */
+  readCount(
+    image: ImageData,
+    x: number,
+    y: number,
+  ): { count: number | null; approx: boolean } {
     const glyphs = extractGlyphs(image, x + 8, y + 8, 64, 34);
-    if (!glyphs.length) return 0;
+    if (!glyphs.length) return { count: 0, approx: false };
     let text = "";
     for (const g of glyphs) {
       const m = matchDigit(g, this.digits);
-      if (!m || m.score < 0.5) return null;
+      if (!m || m.score < 0.5) return { count: null, approx: false };
       text += m.digit;
     }
     // large stacks are drawn abbreviated, e.g. "19K" for 19,000-19,999: count the thousands
     const k = /^(\d+)K$/.exec(text);
-    if (k) return Number(k[1]) * 1000;
-    return /^\d+$/.test(text) ? Number(text) : null;
+    if (k) return { count: Number(k[1]) * 1000, approx: true };
+    return { count: /^\d+$/.test(text) ? Number(text) : null, approx: false };
   }
 }
 
@@ -262,14 +273,20 @@ function grayMat(gray: GrayImage): any {
   return src;
 }
 
+/** Grayscale copy of the stash panel (the left PANEL_WIDTH px; coordinates unchanged). */
 export function toGray(image: ImageData): GrayImage {
-  const out = new Uint8Array(image.width * image.height);
+  const width = Math.min(PANEL_WIDTH, image.width);
+  const out = new Uint8Array(width * image.height);
   const d = image.data;
-  for (let i = 0, j = 0; i < out.length; i++, j += 4) {
-    // BGRA; same weights as OpenCV's BGR2GRAY
-    out[i] = Math.round(0.114 * d[j] + 0.587 * d[j + 1] + 0.299 * d[j + 2]);
+  for (let y = 0; y < image.height; y++) {
+    let i = y * width;
+    let j = y * image.width * 4;
+    for (let x = 0; x < width; x++, i++, j += 4) {
+      // BGRA; same weights as OpenCV's BGR2GRAY
+      out[i] = Math.round(0.114 * d[j] + 0.587 * d[j + 1] + 0.299 * d[j + 2]);
+    }
   }
-  return { width: image.width, height: image.height, data: out };
+  return { width, height: image.height, data: out };
 }
 
 /** Real cells have a near-black margin just inside the frame; frame-like background art
@@ -287,28 +304,38 @@ function hasDarkMargin(
   const w = x1 - x0;
   const h = y1 - y0;
   if (w < 20 || h < 20) return false;
-  const px: number[] = [];
-  const at = (cx: number, cy: number) =>
-    gray.data[(y0 + cy) * gray.width + x0 + cx];
+  // 25th percentile of the margin band (numpy-style linear interpolation), via a histogram:
+  // this runs for hundreds of candidate positions per read, so avoid building and sorting arrays
+  const hist = HIST;
+  hist.fill(0);
+  let n = 0;
   for (let cy = 0; cy < h; cy++) {
-    for (let cx = 0; cx < w; cx++) {
-      if (cy < 5 || cy >= h - 5) px.push(at(cx, cy));
+    const row = (y0 + cy) * gray.width + x0;
+    if (cy < 5 || cy >= h - 5) {
+      for (let cx = 0; cx < w; cx++) hist[gray.data[row + cx]]++;
+      n += w;
     }
+    // left and right bands (the corners are counted twice, as before)
+    for (let cx = 0; cx < 5; cx++) hist[gray.data[row + cx]]++;
+    for (let cx = w - 5; cx < w; cx++) hist[gray.data[row + cx]]++;
+    n += 10;
   }
-  for (let cy = 0; cy < h; cy++) {
-    for (let cx = 0; cx < 5; cx++) px.push(at(cx, cy));
-    for (let cx = w - 5; cx < w; cx++) px.push(at(cx, cy));
-  }
-  px.sort((a, b) => a - b);
-  return percentile(px, 25) <= limit;
+  const idx = ((n - 1) * 25) / 100;
+  const lo = valueAtRank(hist, Math.floor(idx));
+  const hi = valueAtRank(hist, Math.ceil(idx));
+  return lo + (hi - lo) * (idx - Math.floor(idx)) <= limit;
 }
 
-function percentile(sorted: number[], p: number): number {
-  // numpy's default (linear interpolation)
-  const idx = ((sorted.length - 1) * p) / 100;
-  const lo = Math.floor(idx);
-  const hi = Math.ceil(idx);
-  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+const HIST = new Uint32Array(256);
+
+/** The value at 0-based position `rank` in the sorted pixels a histogram counts. */
+function valueAtRank(hist: Uint32Array, rank: number): number {
+  let seen = 0;
+  for (let v = 0; v < 256; v++) {
+    seen += hist[v];
+    if (seen > rank) return v;
+  }
+  return 255;
 }
 
 export interface LayoutMatch {

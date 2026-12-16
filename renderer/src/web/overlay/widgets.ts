@@ -63,28 +63,28 @@ export interface PriceCheckWidget extends Widget {
   };
 }
 
-export interface StashValueTab {
-  /** layout slot key ("x,y") -> last known stack and its item name */
-  slots: Record<string, { name: string | null; count: number }>;
-  /** epoch ms of the last read that saw this tab */
-  readAt: number;
+/** Stash data from versions that kept it in the config (now in stash-history.json). */
+export interface LegacyStashValueData {
+  tabs?: Record<
+    string,
+    {
+      slots: Record<string, { name: string | null; count: number }>;
+      readAt: number;
+    }
+  >;
+  slotNames?: Record<string, Record<string, string>>;
+  history?: Record<
+    string,
+    Array<{
+      at: number;
+      slots: Record<string, { name: string | null; count: number }>;
+    }>
+  >;
 }
 
-export interface StashValueSnapshot {
-  /** epoch ms of the read */
-  at: number;
-  slots: StashValueTab["slots"];
-}
-
-export interface StashValueWidget extends Widget {
+export interface StashValueWidget extends Widget, LegacyStashValueData {
   anchor: Anchor;
   readKey: string | null;
-  /** layout name ("currency", ...) -> last known contents */
-  tabs: Record<string, StashValueTab>;
-  /** names learned by price-checking items in unnamed slots: tab -> slot key -> name */
-  slotNames: Record<string, Record<string, string>>;
-  /** layout name -> past snapshots, oldest first (the last one is the current state) */
-  history: Record<string, StashValueSnapshot[]>;
   /** layout name -> how many snapshots to keep (default 20) */
   historyLimit: Record<string, number>;
   /** a read with no changes within this many minutes of the latest snapshot is not saved */
