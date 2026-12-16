@@ -66,7 +66,7 @@
             @change="pickSnapshot(view.tab, $event)"
           >
             <option v-for="opt in view.options" :key="opt.idx" :value="opt.idx">
-              {{ opt.label }}
+              {{ optionLabel(opt) }}
             </option>
           </select>
           <div v-if="view.prev" class="text-gray-500">
@@ -141,6 +141,7 @@ import {
   PropType,
   ref,
   shallowRef,
+  watch,
 } from "vue";
 import { DateTime } from "luxon";
 import Widget from "@/web/overlay/Widget.vue";
@@ -195,13 +196,8 @@ export default defineComponent({
     // with a fresh copy, so a reference kept from setup goes stale.
     const wm = inject<WidgetManager>("wm")!;
     const { t } = useI18nNs("stash_value");
-    const {
-      findPriceByQuery,
-      autoCurrency,
-      queuePricesFetch,
-      xchgRate,
-      pricesVersion,
-    } = usePoeninja();
+    const { findPriceByQuery, autoCurrency, queuePricesFetch, pricesVersion } =
+      usePoeninja();
 
     if (props.config.wmFlags[0] === "uninitialized") {
       // Centre-top: clear of the stash panel (left) so the widget never ends up in the
@@ -241,13 +237,11 @@ export default defineComponent({
     const selectedTab = shallowRef<string | null>(null);
     /** per tab: index of the snapshot being viewed (default: the latest) */
     const viewIdx = ref<Record<string, number>>({});
+    /** clock for the "ago" labels; advanced only when a visible label would change */
     const now = shallowRef(Date.now());
-    // per-second ticks for "12 s ago"; only while the overlay (and so the widget) is visible
-    const clock = setInterval(() => {
-      if (wm.active.value) now.value = Date.now();
-    }, 1000);
 
     const readHandler = MainProcess.onEvent("MAIN->CLIENT::stash-read", (e) => {
+      now.value = Date.now();
       error.value = e.error;
       lastRead.value = e.result ? { ...e.result, at: Date.now() } : null;
       unchanged.value = null;
@@ -299,7 +293,7 @@ export default defineComponent({
     onUnmounted(() => {
       readHandler.abort();
       itemHandler.abort();
-      clearInterval(clock);
+      clearTimeout(tickTimer);
     });
 
     /**
@@ -347,10 +341,9 @@ export default defineComponent({
       return true;
     }
 
-    // findPriceByQuery scans the whole price database text, and the views re-price every
-    // slot of every kept snapshot (each second, for the "ago" labels), so remember unit
-    // prices until the next price download. Reading pricesVersion also makes every
-    // computed that prices anything recompute when new prices arrive.
+    // findPriceByQuery scans the whole price database text, so remember unit prices until
+    // the next price download. Reading pricesVersion also makes every computed that prices
+    // anything recompute when new prices arrive.
     let priceMemo = new Map<string, number | null>();
     let memoVersion = -1;
     function unitPrice(name: string | null): number | null {
@@ -381,15 +374,12 @@ export default defineComponent({
       return valueOf(cur) - valueOf(prev);
     }
 
-    const grandTotalState = computed(() => ({
-      div: Object.values(props.config.tabs).reduce(
+    const grandTotal = computed(() =>
+      Object.values(props.config.tabs).reduce(
         (a, t) => a + valueOf(t.slots),
         0,
       ),
-      // read the rate so this recomputes once prices (re)load
-      rate: xchgRate.value,
-    }));
-    const grandTotal = computed(() => grandTotalState.value.div);
+    );
 
     /**
      * Change across every tab snapshotted within the snapshot window of the most recent
@@ -426,8 +416,6 @@ export default defineComponent({
         net,
         perHour,
         title: t(":per_hour_title", [tabs.join(", ")]),
-        // read the rate so this recomputes once prices (re)load
-        rate: xchgRate.value,
       };
     });
 
@@ -440,6 +428,24 @@ export default defineComponent({
         if (!best || state.readAt > props.config.tabs[best].readAt) best = tab;
       }
       return best;
+    });
+
+    /**
+     * Value and change of every kept snapshot of the viewed tab, newest first. Depends only
+     * on history and prices: picking a snapshot or the clock advancing reuses it.
+     */
+    const snapshotSummaries = computed(() => {
+      const tab = viewTab.value;
+      const snapshots = tab ? (props.config.history[tab] ?? []) : [];
+      const totals = snapshots.map((s) => valueOf(s.slots));
+      return snapshots
+        .map((s, i) => ({
+          idx: i,
+          at: s.at,
+          total: totals[i],
+          net: i > 0 ? totals[i] - totals[i - 1] : null,
+        }))
+        .reverse();
     });
 
     const view = computed(() => {
@@ -480,33 +486,56 @@ export default defineComponent({
           b.count - a.count,
       );
 
-      const net = prev ? netChange(cur.slots, prev.slots) : 0;
+      const summary = snapshotSummaries.value.find((s) => s.idx === idx)!;
       return {
         tab,
-        // read the rate so this recomputes once prices (re)load
-        rate: xchgRate.value,
         idx,
         at: cur.at,
         prev,
-        total: valueOf(cur.slots),
+        total: summary.total,
         rows,
         unnamed: rows.filter((r) => !r.name && r.count > 0).length,
-        net,
-        options: snapshots
-          .map((s, i) => {
-            const parts = [
-              DateTime.fromMillis(s.at).toFormat("HH:mm:ss"),
-              ago(s.at),
-              fmt(valueOf(s.slots)),
-            ];
-            if (i > 0) {
-              parts.push(fmt(netChange(s.slots, snapshots[i - 1].slots), true));
-            }
-            return { idx: i, label: parts.join(" · ") };
-          })
-          .reverse(),
+        net: summary.net ?? 0,
+        options: snapshotSummaries.value,
       };
     });
+
+    type Summary = (typeof snapshotSummaries.value)[number];
+    function optionLabel(s: Summary): string {
+      const parts = [clockTime(s.at), ago(s.at), fmt(s.total)];
+      if (s.net != null) parts.push(fmt(s.net, true));
+      return parts.join(" · ");
+    }
+
+    // Advance the clock only at the moment a visible "ago" label changes (each second
+    // while something is under a minute old, else at the next minute or hour), and only
+    // while the overlay is shown.
+    const shownTimes = computed(() => {
+      if (!view.value) return [];
+      const times = view.value.options.map((s) => s.at);
+      if (unchanged.value) times.push(unchanged.value.at);
+      return times;
+    });
+    let tickTimer: ReturnType<typeof setTimeout> | undefined;
+    function scheduleTick() {
+      clearTimeout(tickTimer);
+      if (!wm.active.value) return;
+      const t0 = Date.now();
+      let next = Infinity;
+      for (const at of shownTimes.value)
+        next = Math.min(next, nextLabelChange(at, t0));
+      if (next === Infinity) return;
+      tickTimer = setTimeout(() => {
+        now.value = Date.now();
+        scheduleTick();
+      }, next - t0);
+    }
+    watch(wm.active, (active) => {
+      if (active) now.value = Date.now();
+      scheduleTick();
+    });
+    watch(shownTimes, scheduleTick);
+    scheduleTick();
 
     const hiddenSlots = computed(() => {
       const read = lastRead.value;
@@ -524,8 +553,6 @@ export default defineComponent({
           tab,
           label: tabLabel(tab),
           total: valueOf(props.config.tabs[tab].slots),
-          // read the rate so this recomputes once prices (re)load
-          rate: xchgRate.value,
         }),
       );
     });
@@ -592,9 +619,23 @@ export default defineComponent({
       signClass,
       ago,
       span,
+      optionLabel,
     };
   },
 });
+
+function clockTime(at: number): string {
+  return DateTime.fromMillis(at).toFormat("HH:mm:ss");
+}
+
+/** When the "ago" label for `at` next changes (see `ago`), as an epoch time. */
+function nextLabelChange(at: number, t: number): number {
+  const age = Math.max(0, t - at);
+  if (age < 5000) return at + 5000;
+  if (age < 60_000) return at + (Math.floor(age / 1000) + 1) * 1000;
+  if (age < 120 * 60_000) return at + (Math.floor(age / 60_000) + 1) * 60_000;
+  return at + (Math.floor(age / 3_600_000) + 1) * 3_600_000;
+}
 
 function sameCounts(a: Slots, b: Slots): boolean {
   const keys = Object.keys(a);
