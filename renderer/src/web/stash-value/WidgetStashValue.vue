@@ -117,14 +117,14 @@
                   }}{{ row.countDelta }})</span
                 >
                 <span :title="row.approx ? t(':approx_title') : undefined"
-                  >×{{ row.count }}{{ row.approx ? "+" : "" }}</span
+                  >×{{ row.approx ? "~" : "" }}{{ row.count }}</span
                 >
               </span>
               <span
                 class="w-20 whitespace-nowrap text-right"
                 :title="row.approx ? t(':approx_title') : undefined"
-                >{{ row.div != null ? fmt(row.div) : "—"
-                }}{{ row.approx && row.div != null ? "+" : "" }}</span
+                >{{ row.approx && row.div != null ? "~" : ""
+                }}{{ row.div != null ? fmt(row.div) : "—" }}</span
               >
               <span
                 v-if="view.prev"
