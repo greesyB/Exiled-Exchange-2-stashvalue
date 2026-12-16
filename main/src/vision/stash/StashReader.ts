@@ -46,6 +46,7 @@ import layoutsJson from "./assets/layouts.json";
 import digitsJson from "./assets/digits.json";
 import {
   DIGIT_H,
+  DECIMAL_POINT,
   DIGIT_W,
   extractGlyphs,
   matchDigit,
@@ -523,13 +524,18 @@ export class StashReader {
     if (!glyphs.length) return { count: 0, approx: false };
     let text = "";
     for (const g of glyphs) {
+      if (g === DECIMAL_POINT) {
+        text += ".";
+        continue;
+      }
       const m = matchDigit(g, this.digits);
       if (!m || m.score < 0.5) return { count: null, approx: false };
       text += m.digit;
     }
-    // large stacks are drawn abbreviated, e.g. "19K" for 19,000-19,999: count the thousands
-    const k = /^(\d+)K$/.exec(text);
-    if (k) return { count: Number(k[1]) * 1000, approx: true };
+    // large stacks are drawn truncated to the hundred, e.g. "21.6K" for 21,600-21,699, or
+    // "19K" when the hundreds digit is zero; any other decimal point makes it unreadable
+    const k = /^(\d+(?:\.\d)?)K$/.exec(text);
+    if (k) return { count: Math.round(Number(k[1]) * 1000), approx: true };
     return { count: /^\d+$/.test(text) ? Number(text) : null, approx: false };
   }
 }

@@ -298,7 +298,7 @@
     "no_tab": "No supported stash tab found on screen.",
     "hidden": "{0} slots were covered (tooltip?): kept their previous counts.",
     "unreadable": "{0} slots had counts that could not be read: kept their previous counts.",
-    "approx_title": "Shown abbreviated in game (e.g. 19K): counted at the lower bound, up to 999 more.",
+    "approx_title": "Shown abbreviated in game (e.g. 21.6K): counted at the lower bound, up to 99 more.",
     "unnamed": "{0} slots are unnamed: price-check them to name them.",
     "unknown_slot": "Unknown slot {0}",
     "just_now": "just now",

@@ -214,7 +214,7 @@ export interface StashReadSlot {
   count: number | null;
   /** the cell was visible but its digits could not be recognised */
   unreadable?: boolean;
-  /** count shown abbreviated ("19K"): the true count is up to 999 more */
+  /** count shown abbreviated ("21.6K", truncated to the hundred): the true count is up to 99 more */
   approx?: boolean;
   /** cell top-left in game window coordinates */
   x: number;

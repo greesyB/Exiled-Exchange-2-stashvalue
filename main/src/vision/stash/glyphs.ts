@@ -13,6 +13,10 @@ export const DIGIT_H = 22;
  */
 export const MAX_TEXT_SCALE = 1.3;
 
+/** Stands for the decimal point in abbreviated counts such as "21.6K". */
+export const DECIMAL_POINT = ".";
+export type Glyph = Uint8Array | typeof DECIMAL_POINT;
+
 export interface GrayImage {
   width: number;
   height: number;
@@ -31,7 +35,8 @@ export interface Box {
 
 /**
  * Segment the bright white stack-count glyphs inside a region of a BGRA image, left to
- * right, each normalised to DIGIT_W x DIGIT_H. Returns [] when no count is drawn.
+ * right, each normalised to DIGIT_W x DIGIT_H, with DECIMAL_POINT where one is drawn.
+ * Returns [] when no count is drawn.
  * `scale` is the screen scale relative to 2560x1440; size limits are multiplied by it.
  */
 export function extractGlyphs(
@@ -42,7 +47,7 @@ export function extractGlyphs(
   rh: number,
   debug?: Box[],
   scale = 1,
-): Uint8Array[] {
+): Glyph[] {
   const w = Math.min(rw, image.width - rx);
   const h = Math.min(rh, image.height - ry);
   if (w <= 0 || h <= 0) return [];
@@ -59,8 +64,13 @@ export function extractGlyphs(
 
   const big = scale * MAX_TEXT_SCALE;
   const label = new Int32Array(w * h);
-  const boxes = connectedBoxes(white, w, h, label).filter(
+  const all = connectedBoxes(white, w, h, label);
+  const boxes = all.filter(
     (b) => b.h >= 12 * scale && b.h <= 32 * big && b.area >= 20 * scale * scale,
+  );
+  // the decimal point: a small blob, too small for the filter above
+  const dots = all.filter(
+    (b) => b.w <= 5 * big && b.h <= 5 * big && b.area >= 3 * scale * scale,
   );
   for (const b of boxes) {
     b.outline = outlineRatio(image, rx, ry, w, h, label, b);
@@ -72,28 +82,48 @@ export function extractGlyphs(
   // right. Keep the contiguous run of glyphs from the left edge and stop at the first gap.
   // Bright icon art touching the count (e.g. white busts) is rejected by shape: digits are
   // at most MAX_DIGIT_W wide and share the first digit's top edge and height. Art without
-  // the black outline is skipped while looking for the first digit.
+  // the black outline is skipped while looking for the first digit. One decimal point may
+  // sit in a wider gap between digits, on their baseline.
   const run: Box[] = [];
+  let point = -1; // number of digits before the decimal point
   for (const b of boxes) {
     if (!run.length) {
       if (b.x > 22 * big) break; // nothing near the left edge: no count drawn
       if (b.outline! < MIN_OUTLINE) continue;
       if (!digitShaped(b, big)) break;
       run.push(b);
-    } else if (
-      b.x <= run[run.length - 1].x + run[run.length - 1].w + 6 * big &&
+      continue;
+    }
+    const last = run[run.length - 1];
+    const end = last.x + last.w;
+    const fits =
       digitShaped(b, big) &&
       b.outline! >= MIN_OUTLINE &&
       Math.abs(b.y - run[0].y) <= 3 * big &&
-      Math.abs(b.h - run[0].h) <= 3 * big
-    ) {
+      Math.abs(b.h - run[0].h) <= 3 * big;
+    if (fits && b.x <= end + 6 * big) {
       run.push(b);
-    } else {
-      break;
+      continue;
     }
+    const baseline = run[0].y + run[0].h;
+    const dot =
+      fits && point < 0
+        ? dots.find(
+            (d) =>
+              d.x >= end - 1 &&
+              d.x <= end + 6 * big &&
+              d.x + d.w <= b.x + 1 &&
+              b.x <= d.x + d.w + 6 * big &&
+              Math.abs(d.y + d.h - baseline) <= 2 * big &&
+              outlineRatio(image, rx, ry, w, h, label, d) >= MIN_OUTLINE,
+          )
+        : undefined;
+    if (!dot) break;
+    point = run.length;
+    run.push(b);
   }
 
-  return run.map((b) => {
+  const glyphs: Glyph[] = run.map((b) => {
     const src = new cv.Mat(b.h, b.w, cv.CV_8UC1);
     for (let y = 0; y < b.h; y++) {
       src.data.set(
@@ -108,6 +138,8 @@ export function extractGlyphs(
     dst.delete();
     return out;
   });
+  if (point > 0) glyphs.splice(point, 0, DECIMAL_POINT);
+  return glyphs;
 }
 
 const MAX_DIGIT_W = 12;
