@@ -272,7 +272,7 @@ export class Shortcuts {
               })
               .then((result) => {
                 this.logger.write(
-                  `info [StashRead] tab=${result.tab} score=${result.score.toFixed(2)} cells=${result.cellsDetected} ${Math.round(result.elapsed)}ms`,
+                  `info [StashRead] tab=${result.tab} score=${result.score.toFixed(2)} cells=${result.cellsDetected} ${result.method ?? ""} ${Math.round(result.elapsed)}ms`,
                 );
                 this.server.sendEventTo("last-active", {
                   name: "MAIN->CLIENT::stash-read",

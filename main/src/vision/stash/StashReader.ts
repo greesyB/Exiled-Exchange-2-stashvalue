@@ -1,10 +1,35 @@
+/*!
+ * Stash reader: based on poe2-stash-tracker by Payton (turlockmike), used under the MIT
+ * License. https://github.com/turlockmike/poe2-stash-tracker
+ * Its frame templates and original tab layouts are included (as frames.json and, since
+ * revised, layouts.json); see THIRD_PARTY_NOTICES.md beside this file for details.
+ *
+ * Copyright (c) 2026 Payton
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 // Reads PoE 2 fixed-layout stash tabs (Currency, Essence, ...) from a game screenshot.
-//
-// Ported from poe2-stash-tracker by turlockmike (MIT): https://github.com/turlockmike/poe2-stash-tracker
-//  1. Cells are found by template-matching the ornamental frame ring (interior masked, so item
-//     icons don't matter).
-//  2. The set of cell offsets is the tab's fingerprint; the open tab is the stored layout whose
-//     offsets best land on detected cells.
+//  1. The stash panel never moves, so each tab's cells are checked where they always are:
+//     the frame ring is template-matched at each stored cell position (interior masked, so
+//     item icons don't matter), and the tab whose cells are visible is the one open.
+//  2. If no tab clearly matches (cells covered by a tooltip, a patch moved things, an
+//     unsupported tab), the whole panel is searched for frames instead, and the stored layout
+//     whose offsets best land on the found cells is used.
 //  3. Stack counts are read from each cell's top-left corner by matching white glyphs against
 //     digit templates.
 // All constants are for 2560x1440 at the default UI scale.
@@ -35,6 +60,12 @@ const CELL_THRESHOLD = 0.85; // TM_CCORR_NORMED score for a frame hit
 const RECHECK_THRESHOLD = 0.8;
 const RECHECK_SLACK = 3; // px
 const PANEL_WIDTH = 900; // the stash panel lives at the left of the screen
+// The stash panel never moves, so each layout's cells are checked where they always are
+// (within FIXED_SLACK px; calibrated cells land exactly, a few old ones a pixel off). A tab is
+// first screened on PROBE_CELLS spread-out cells; only plausible ones are checked in full.
+// Covered, patched or unknown tabs fall back to searching the whole panel.
+const FIXED_SLACK = 1;
+const PROBE_CELLS = 8;
 // Every layout's cells lie between y=183 and y=997 at 2560x1440; matching only this band
 // (with margin) skips the tab bar and the area below the stash.
 const GRID_TOP = 150;
@@ -51,6 +82,10 @@ export interface StashLayout {
   resolution: [number, number];
   signature: Array<[number, number]>;
   slots: Record<string, string>;
+  /** where the layout's (0,0) sits on screen; the stash panel doesn't move */
+  origin?: [number, number];
+  /** frame size of each signature cell, in signature order */
+  sizes?: number[];
 }
 
 interface FrameTemplate {
@@ -64,6 +99,14 @@ interface FrameTemplate {
   /** sum of squared template values over the ring */
   ringEnergy: number;
   width: number;
+  /** ring pixels for direct scoring at one position: offsets, values, in-corner flags */
+  ringDx: Int16Array;
+  ringDy: Int16Array;
+  ringT: Float64Array;
+  ringCorner: Uint8Array;
+  /** sums of squared template values over the full ring and the ring minus its corner */
+  ringTT: number;
+  ringTTNoCorner: number;
 }
 
 const LAYOUTS = layoutsJson as unknown as StashLayout[];
@@ -120,6 +163,31 @@ export class StashReader {
       let ringEnergy = 0;
       const rd = ring.data32F as Float32Array;
       for (const v of rd) ringEnergy += v * v;
+      // the same ring as a pixel list, for scoring single positions without OpenCV
+      const cw = Math.round(f.width * 0.4);
+      const ch = Math.round(f.height * 0.4);
+      const tpl = Buffer.from(f.data, "base64");
+      const dxs: number[] = [];
+      const dys: number[] = [];
+      const ts: number[] = [];
+      const inCorner: number[] = [];
+      let ringTT = 0;
+      let ringTTNoCorner = 0;
+      for (let y = 0; y < f.height; y++) {
+        for (let x = 0; x < f.width; x++) {
+          const inner =
+            x >= RING && x < f.width - RING && y >= RING && y < f.height - RING;
+          if (inner) continue;
+          const t = tpl[y * f.width + x];
+          const c = x < cw && y < ch ? 1 : 0;
+          dxs.push(x);
+          dys.push(y);
+          ts.push(t);
+          inCorner.push(c);
+          ringTT += t * t;
+          if (!c) ringTTNoCorner += t * t;
+        }
+      }
       return {
         size: f.height,
         width: f.width,
@@ -128,6 +196,12 @@ export class StashReader {
         maskNoCorner,
         ring,
         ringEnergy,
+        ringDx: Int16Array.from(dxs),
+        ringDy: Int16Array.from(dys),
+        ringT: Float64Array.from(ts),
+        ringCorner: Uint8Array.from(inCorner),
+        ringTT,
+        ringTTNoCorner,
       };
     });
     const digits = new Map<string, Uint8Array>();
@@ -143,6 +217,36 @@ export class StashReader {
   read(image: ImageData): StashReadResult {
     const started = performance.now();
     const gray = toGray(image);
+    const fixed = this.readFixed(gray);
+    if (fixed) {
+      const { layout, seen, hits } = fixed;
+      const [dx, dy] = layout.origin!;
+      const slots = layout.signature.map(([rx, ry], i): StashSlot => {
+        const key = `${rx},${ry}`;
+        const x = rx + dx;
+        const y = ry + dy;
+        // a slot whose frame wasn't seen is covered (tooltip, cursor item): don't guess
+        const read = seen[i] ? this.readCount(image, x, y) : null;
+        return {
+          key,
+          name: layout.slots[key] ?? null,
+          count: read ? read.count : null,
+          ...(read && read.count === null ? { unreadable: true } : {}),
+          ...(read?.approx ? { approx: true } : {}),
+          x,
+          y,
+        };
+      });
+      return {
+        tab: layout.name,
+        score: hits / layout.signature.length,
+        precision: 1,
+        cellsDetected: hits,
+        method: "fixed",
+        slots,
+        elapsed: performance.now() - started,
+      };
+    }
     const cells = this.detectCells(gray);
     const match = identifyLayout(cells);
     const slots: StashSlot[] = [];
@@ -179,9 +283,120 @@ export class StashReader {
       score: match ? match.recall : 0,
       precision: match ? match.precision : 0,
       cellsDetected: cells.length,
+      method: "search",
       slots,
       elapsed: performance.now() - started,
     };
+  }
+
+  /**
+   * Identify the tab by checking layouts at their fixed screen positions. Returns the
+   * layout and which of its cells are visible, or null when no layout is clearly on screen.
+   */
+  readFixed(
+    gray: GrayImage,
+  ): { layout: StashLayout; seen: boolean[]; hits: number } | null {
+    const visible = (layout: StashLayout, i: number) => {
+      const [rx, ry] = layout.signature[i];
+      const x = rx + layout.origin![0];
+      const y = ry + layout.origin![1];
+      return (
+        this.cellScore(gray, x, y, layout.sizes![i], FIXED_SLACK) >=
+          RECHECK_THRESHOLD && hasDarkMargin(gray, x, y)
+      );
+    };
+    const results: Array<{
+      layout: StashLayout;
+      seen: boolean[];
+      hits: number;
+    }> = [];
+    for (const layout of LAYOUTS) {
+      if (!layout.origin || !layout.sizes) continue;
+      const n = layout.signature.length;
+      const seen = new Array<boolean | undefined>(n);
+      // screen on a few spread-out cells before checking them all
+      const probe = Math.min(PROBE_CELLS, n);
+      let probeHits = 0;
+      for (let k = 0; k < probe; k++) {
+        const i = Math.floor((k * n) / probe);
+        seen[i] = visible(layout, i);
+        if (seen[i]) probeHits++;
+      }
+      if (probeHits * 2 < probe) continue;
+      let hits = 0;
+      for (let i = 0; i < n; i++) {
+        seen[i] ??= visible(layout, i);
+        if (seen[i]) hits++;
+      }
+      if (hits / n >= MIN_LAYOUT_SCORE) {
+        results.push({ layout, seen: seen as boolean[], hits });
+      }
+    }
+    // most visible cells wins: a smaller layout whose cells all lie inside a bigger one
+    // shown on screen matches fully too, but the bigger one has more; ties go to the
+    // layout with fewer cells unaccounted for
+    results.sort(
+      (a, b) =>
+        b.hits - a.hits ||
+        b.hits / b.layout.signature.length - a.hits / a.layout.signature.length,
+    );
+    return results[0] ?? null;
+  }
+
+  /**
+   * Masked TM_CCORR_NORMED of one frame style at one cell, computed directly over the ring's
+   * pixels: the best of the full ring and the ring without its top-left corner (where some
+   * tabs draw a badge), over every position within `slack` px.
+   */
+  cellScore(
+    gray: GrayImage,
+    x: number,
+    y: number,
+    size: number,
+    slack: number,
+  ) {
+    const t = this.frames.find((f) => f.size === size)!;
+    let best = 0;
+    if (
+      x - slack < 0 ||
+      y - slack < 0 ||
+      x + slack + t.width > gray.width ||
+      y + slack + t.size > gray.height
+    ) {
+      return best;
+    }
+    const n = t.ringT.length;
+    const off = new Int32Array(n);
+    for (let k = 0; k < n; k++) off[k] = t.ringDy[k] * gray.width + t.ringDx[k];
+    const d = gray.data;
+    for (let py = y - slack; py <= y + slack; py++) {
+      for (let px = x - slack; px <= x + slack; px++) {
+        const base = py * gray.width + px;
+        let num = 0;
+        let ii = 0;
+        let numC = 0;
+        let iiC = 0;
+        for (let k = 0; k < n; k++) {
+          const v = d[base + off[k]];
+          const tv = t.ringT[k];
+          num += v * tv;
+          ii += v * v;
+          if (t.ringCorner[k]) {
+            numC += v * tv;
+            iiC += v * v;
+          }
+        }
+        if (ii > 0) best = Math.max(best, num / Math.sqrt(ii * t.ringTT));
+        const iiN = ii - iiC;
+        if (iiN > 0) {
+          best = Math.max(
+            best,
+            (num - numC) / Math.sqrt(iiN * t.ringTTNoCorner),
+          );
+        }
+      }
+    }
+    return best;
   }
 
   /** Best frame score (any frame style) within RECHECK_SLACK px of a cell origin. */

@@ -229,6 +229,8 @@ export interface StashReadResult {
   /** share of detected cells the layout explains */
   precision: number;
   cellsDetected: number;
+  /** "fixed": checked at the tab's known position; "search": found by scanning the panel */
+  method?: "fixed" | "search";
   slots: StashReadSlot[];
   elapsed: number;
 }

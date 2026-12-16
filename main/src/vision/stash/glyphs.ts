@@ -1,4 +1,6 @@
-// Stack-count glyph segmentation and matching (ported from poe2-stash-tracker, MIT).
+// Stack-count glyph segmentation and matching. The method follows poe2-stash-tracker by
+// Payton (turlockmike), MIT License: https://github.com/turlockmike/poe2-stash-tracker
+// (license text in StashReader.ts; details in THIRD_PARTY_NOTICES.md).
 import { cv } from "../wasm-bindings";
 import type { ImageData } from "../utils";
 
