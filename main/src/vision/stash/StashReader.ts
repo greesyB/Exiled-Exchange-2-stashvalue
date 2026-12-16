@@ -49,6 +49,7 @@ import {
   DIGIT_W,
   extractGlyphs,
   matchDigit,
+  MAX_TEXT_SCALE,
   type GrayImage,
 } from "./glyphs";
 
@@ -511,7 +512,14 @@ export class StashReader {
     x: number,
     y: number,
   ): { count: number | null; approx: boolean } {
-    const glyphs = extractGlyphs(image, x + 8, y + 8, 64, 34);
+    // tall enough for counts at the largest text size
+    const glyphs = extractGlyphs(
+      image,
+      x + 8,
+      y + 8,
+      64,
+      Math.round(34 * MAX_TEXT_SCALE),
+    );
     if (!glyphs.length) return { count: 0, approx: false };
     let text = "";
     for (const g of glyphs) {

@@ -38,3 +38,6 @@ path under `expected/`. Add other resolutions as sibling folders.
 The 2560x1440 expectations were recorded at commit 46097b76. `stash_clean` and
 `stash_with_item_tooltip` also match hand-counted totals; the other tabs were checked
 by eye while their layouts were built. `augment.jpg` is an empty tab.
+
+`currency_text_large` and `currency_text_verylarge` (2560x1440 with the in-game text size
+raised) were written by hand from the screenshots, not recorded.

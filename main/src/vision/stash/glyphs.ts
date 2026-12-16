@@ -6,6 +6,12 @@ import type { ImageData } from "../utils";
 
 export const DIGIT_W = 14;
 export const DIGIT_H = 22;
+/**
+ * The in-game text size setting also scales stack counts: up to ~1.27x at "large" and
+ * "very large". Upper size limits allow for that, lower ones stay at the default size, so
+ * every text size is read without knowing the setting.
+ */
+export const MAX_TEXT_SCALE = 1.3;
 
 export interface GrayImage {
   width: number;
@@ -26,6 +32,7 @@ export interface Box {
 /**
  * Segment the bright white stack-count glyphs inside a region of a BGRA image, left to
  * right, each normalised to DIGIT_W x DIGIT_H. Returns [] when no count is drawn.
+ * `scale` is the screen scale relative to 2560x1440; size limits are multiplied by it.
  */
 export function extractGlyphs(
   image: ImageData,
@@ -34,6 +41,7 @@ export function extractGlyphs(
   rw: number,
   rh: number,
   debug?: Box[],
+  scale = 1,
 ): Uint8Array[] {
   const w = Math.min(rw, image.width - rx);
   const h = Math.min(rh, image.height - ry);
@@ -49,9 +57,10 @@ export function extractGlyphs(
     }
   }
 
+  const big = scale * MAX_TEXT_SCALE;
   const label = new Int32Array(w * h);
   const boxes = connectedBoxes(white, w, h, label).filter(
-    (b) => b.h >= 12 && b.h <= 32 && b.area >= 20,
+    (b) => b.h >= 12 * scale && b.h <= 32 * big && b.area >= 20 * scale * scale,
   );
   for (const b of boxes) {
     b.outline = outlineRatio(image, rx, ry, w, h, label, b);
@@ -62,18 +71,21 @@ export function extractGlyphs(
   // The count is left-aligned and digits sit ~2 px apart; icon highlights appear further
   // right. Keep the contiguous run of glyphs from the left edge and stop at the first gap.
   // Bright icon art touching the count (e.g. white busts) is rejected by shape: digits are
-  // at most MAX_DIGIT_W wide and share the first digit's top edge and height.
+  // at most MAX_DIGIT_W wide and share the first digit's top edge and height. Art without
+  // the black outline is skipped while looking for the first digit.
   const run: Box[] = [];
   for (const b of boxes) {
     if (!run.length) {
-      if (b.x > 22 || !digitShaped(b)) break; // nothing near the left edge: no count drawn
+      if (b.x > 22 * big) break; // nothing near the left edge: no count drawn
+      if (b.outline! < MIN_OUTLINE) continue;
+      if (!digitShaped(b, big)) break;
       run.push(b);
     } else if (
-      b.x <= run[run.length - 1].x + run[run.length - 1].w + 6 &&
-      digitShaped(b) &&
+      b.x <= run[run.length - 1].x + run[run.length - 1].w + 6 * big &&
+      digitShaped(b, big) &&
       b.outline! >= MIN_OUTLINE &&
-      Math.abs(b.y - run[0].y) <= 3 &&
-      Math.abs(b.h - run[0].h) <= 3
+      Math.abs(b.y - run[0].y) <= 3 * big &&
+      Math.abs(b.h - run[0].h) <= 3 * big
     ) {
       run.push(b);
     } else {
@@ -142,8 +154,9 @@ function outlineRatio(
 }
 const MAX_DIGIT_H = 20;
 
-function digitShaped(b: Box): boolean {
-  return b.w <= MAX_DIGIT_W && b.h <= MAX_DIGIT_H;
+/** `big`: screen scale times MAX_TEXT_SCALE */
+function digitShaped(b: Box, big: number): boolean {
+  return b.w <= MAX_DIGIT_W * big && b.h <= MAX_DIGIT_H * big;
 }
 
 /** 8-connected components of non-zero pixels, as bounding boxes with pixel area. */
