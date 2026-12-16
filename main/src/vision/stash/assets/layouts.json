@@ -43,7 +43,9 @@
       "441,310": "Altered Collarbone",
       "441,618": "Omen of Light",
       "529,618": "Omen of Sinistral Necromancy",
-      "617,618": "Omen of Dextral Necromancy"
+      "617,618": "Omen of Dextral Necromancy",
+      "88,618": "Omen of the Sovereign",
+      "308,486": "Preserved Vertebrae"
     }
   },
   {
@@ -271,7 +273,9 @@
       "550,481": "Ancient Concentrated Liquid Isolation",
       "572,598": "Ancient Potent Liquid Contempt",
       "589,391": "Ancient Concentrated Liquid Fear",
-      "594,189": "Concentrated Liquid Fear"
+      "594,189": "Concentrated Liquid Fear",
+      "245,0": "Simulacrum Splinter",
+      "353,0": "Simulacrum"
     }
   },
   {
@@ -542,7 +546,6 @@
       [547, 412],
       [550, 49],
       [550, 211],
-      [657, 942],
       [664, 412]
     ],
     "slots": {
@@ -558,7 +561,8 @@
       "413,0": "Faded Crisis Fragment",
       "413,547": "Victorious Fate",
       "457,412": "Simulacrum",
-      "664,412": "Kulemak's Invitation"
+      "664,412": "Kulemak's Invitation",
+      "126,117": "Breachstone"
     }
   },
   {
@@ -567,16 +571,19 @@
     "signature": [
       [0, 252],
       [0, 702],
+      [22, 450],
+      [22, 567],
       [40, 333],
       [81, 252],
       [81, 702],
       [103, 450],
       [103, 567],
+      [121, 0],
       [121, 333],
       [126, 135],
-      [127, 0],
       [162, 252],
       [162, 702],
+      [220, 450],
       [225, 0],
       [279, 252],
       [279, 333],
@@ -598,31 +605,36 @@
       [522, 702]
     ],
     "slots": {
-      "0,252": "Omen of Sinistral Exaltation",
-      "0,702": "Omen of Resurgence",
-      "81,252": "Omen of Dextral Exaltation",
-      "81,702": "Omen of Amelioration",
-      "103,450": "Omen of Dextral Annulment",
-      "103,567": "Omen of Sinistral Crystallisation",
-      "121,333": "Omen of Catalysing Exaltation",
-      "127,0": "An Audience with the King",
-      "162,252": "Omen of Greater Exaltation",
-      "162,702": "Omen of Refreshment",
-      "279,252": "Omen of Sinistral Erasure",
-      "279,333": "Omen of Chaotic Rarity",
-      "279,702": "Omen of the Hunt",
-      "301,450": "Omen of the Ancients",
+      "121,0": "An Audience with the King",
+      "126,135": "Omen of Homogenising Coronation",
       "320,135": "Omen of Gambling",
-      "360,252": "Omen of Dextral Erasure",
-      "360,333": "Omen of Chaotic Quantity",
-      "360,702": "Omen of Answered Prayers",
       "401,135": "Omen of Bartering",
-      "418,450": "Omen of the Blessed",
+      "0,252": "Omen of Sinistral Exaltation",
+      "81,252": "Omen of Dextral Exaltation",
+      "162,252": "Omen of Greater Exaltation",
+      "279,252": "Omen of Sinistral Erasure",
+      "360,252": "Omen of Dextral Erasure",
       "441,252": "Omen of Whittling",
+      "40,333": "Omen of Homogenising Exaltation",
+      "121,333": "Omen of Catalysing Exaltation",
+      "279,333": "Omen of Chaotic Rarity",
+      "360,333": "Omen of Chaotic Quantity",
       "441,333": "Omen of Chaotic Monsters",
-      "441,702": "Omen of Secret Compartments",
-      "499,450": "Omen of Sanctification",
       "522,333": "Omen of Chaotic Effectiveness",
+      "22,450": "Omen of Sinistral Annulment",
+      "103,450": "Omen of Dextral Annulment",
+      "220,450": "Omen of Chance",
+      "301,450": "Omen of the Ancients",
+      "418,450": "Omen of the Blessed",
+      "499,450": "Omen of Sanctification",
+      "22,567": "Omen of Dextral Crystallisation",
+      "103,567": "Omen of Sinistral Crystallisation",
+      "0,702": "Omen of Resurgence",
+      "81,702": "Omen of Amelioration",
+      "162,702": "Omen of Refreshment",
+      "279,702": "Omen of the Hunt",
+      "360,702": "Omen of Answered Prayers",
+      "441,702": "Omen of Secret Compartments",
       "522,702": "Omen of Reinforcements"
     }
   },

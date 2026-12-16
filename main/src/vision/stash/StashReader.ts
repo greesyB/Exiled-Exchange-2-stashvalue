@@ -53,6 +53,8 @@ interface FrameTemplate {
   size: number;
   mat: any;
   mask: any;
+  /** the ring without its top-left corner, where some tabs draw a category badge */
+  maskNoCorner: any;
 }
 
 const LAYOUTS = layoutsJson as unknown as StashLayout[];
@@ -89,7 +91,18 @@ export class StashReader {
       );
       inner.setTo(new cv.Scalar(0));
       inner.delete();
-      return { size: f.height, mat, mask };
+      const maskNoCorner = mask.clone();
+      const corner = maskNoCorner.roi(
+        new cv.Rect(
+          0,
+          0,
+          Math.round(f.width * 0.4),
+          Math.round(f.height * 0.4),
+        ),
+      );
+      corner.setTo(new cv.Scalar(0));
+      corner.delete();
+      return { size: f.height, mat, mask, maskNoCorner };
     });
     const digits = new Map<string, Uint8Array>();
     for (const [d, b64] of Object.entries(
@@ -143,7 +156,7 @@ export class StashReader {
   }
 
   /** Best frame score (any frame style) within RECHECK_SLACK px of a cell origin. */
-  private frameScoreAt(src: any, x: number, y: number): number {
+  frameScoreAt(src: any, x: number, y: number): number {
     let best = 0;
     for (const t of this.frames) {
       const x0 = x - RECHECK_SLACK;
@@ -152,8 +165,10 @@ export class StashReader {
       if (x0 < 0 || y0 < 0 || x0 + w > src.cols || y0 + w > src.rows) continue;
       const roi = src.roi(new cv.Rect(x0, y0, w, w));
       const res = new cv.Mat();
-      cv.matchTemplate(roi, t.mat, res, cv.TM_CCORR_NORMED, t.mask);
-      best = Math.max(best, cv.minMaxLoc(res).maxVal as number);
+      for (const mask of [t.mask, t.maskNoCorner]) {
+        cv.matchTemplate(roi, t.mat, res, cv.TM_CCORR_NORMED, mask);
+        best = Math.max(best, cv.minMaxLoc(res).maxVal as number);
+      }
       res.delete();
       roi.delete();
     }

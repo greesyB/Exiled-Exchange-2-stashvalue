@@ -195,8 +195,13 @@ export default defineComponent({
     // with a fresh copy, so a reference kept from setup goes stale.
     const wm = inject<WidgetManager>("wm")!;
     const { t } = useI18nNs("stash_value");
-    const { findPriceByQuery, autoCurrency, queuePricesFetch, xchgRate } =
-      usePoeninja();
+    const {
+      findPriceByQuery,
+      autoCurrency,
+      queuePricesFetch,
+      xchgRate,
+      pricesVersion,
+    } = usePoeninja();
 
     if (props.config.wmFlags[0] === "uninitialized") {
       // Centre-top: clear of the stash panel (left) so the widget never ends up in the
@@ -342,9 +347,24 @@ export default defineComponent({
       return true;
     }
 
+    // findPriceByQuery scans the whole price database text, and the views re-price every
+    // slot of every kept snapshot (each second, for the "ago" labels), so remember unit
+    // prices until the next price download. Reading pricesVersion also makes every
+    // computed that prices anything recompute when new prices arrive.
+    let priceMemo = new Map<string, number | null>();
+    let memoVersion = -1;
     function unitPrice(name: string | null): number | null {
       if (!name) return null;
-      return findPriceByQuery({ ns: "ITEM", name })?.primaryValue ?? null;
+      if (memoVersion !== pricesVersion.value) {
+        priceMemo = new Map();
+        memoVersion = pricesVersion.value;
+      }
+      let p = priceMemo.get(name);
+      if (p === undefined) {
+        p = findPriceByQuery({ ns: "ITEM", name })?.primaryValue ?? null;
+        priceMemo.set(name, p);
+      }
+      return p;
     }
 
     function valueOf(slots: Slots): number {
