@@ -10,6 +10,7 @@
     "lint": "eslint src",
     "fix": "eslint src --fix",
     "check-types": "tsc --noemit",
+    "test:stash": "node test/stash/run.mjs",
     "format": "prettier . --write "
   },
   "author": {
@@ -35,8 +36,9 @@
     "electron-devtools-installer": "^4.0.0",
     "electron-updater": "^6.8.3",
     "esbuild": "^0.28.0",
-    "ini": "^6.0.0",
     "eslint-config-prettier": "^9.1.0",
+    "ini": "^6.0.0",
+    "jpeg-js": "^0.4.4",
     "patch-package": "^8.0.1",
     "prettier": "3.4.2",
     "typescript": "5.9.x",
