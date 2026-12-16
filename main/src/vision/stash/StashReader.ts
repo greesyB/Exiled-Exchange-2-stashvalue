@@ -59,6 +59,11 @@ interface FrameTemplate {
   mask: any;
   /** the ring without its top-left corner, where some tabs draw a category badge */
   maskNoCorner: any;
+  /** float template with its masked-out middle zeroed, for unmasked correlation */
+  ring: any;
+  /** sum of squared template values over the ring */
+  ringEnergy: number;
+  width: number;
 }
 
 const LAYOUTS = layoutsJson as unknown as StashLayout[];
@@ -106,7 +111,24 @@ export class StashReader {
       );
       corner.setTo(new cv.Scalar(0));
       corner.delete();
-      return { size: f.height, mat, mask, maskNoCorner };
+      const ring = new cv.Mat();
+      mat.convertTo(ring, cv.CV_32F);
+      const unit = new cv.Mat();
+      mask.convertTo(unit, cv.CV_32F, 1 / 255);
+      cv.multiply(ring, unit, ring);
+      unit.delete();
+      let ringEnergy = 0;
+      const rd = ring.data32F as Float32Array;
+      for (const v of rd) ringEnergy += v * v;
+      return {
+        size: f.height,
+        width: f.width,
+        mat,
+        mask,
+        maskNoCorner,
+        ring,
+        ringEnergy,
+      };
     });
     const digits = new Map<string, Uint8Array>();
     for (const [d, b64] of Object.entries(
@@ -182,42 +204,79 @@ export class StashReader {
     return best;
   }
 
-  /** Top-left corners of every cell frame in the stash panel, sorted row-major. */
+  /**
+   * Top-left corners of every cell frame in the stash panel, sorted row-major.
+   *
+   * Scores are OpenCV's masked TM_CCORR_NORMED, computed in two fast parts instead of one slow
+   * masked call (masked matching can't use OpenCV's fast path): the correlation with the
+   * template's masked-out middle set to zero, divided by the image energy under the ring,
+   * which an integral image of squared pixels gives in O(1) per position.
+   */
   detectCells(gray: GrayImage): Array<[number, number]> {
     const panelW = Math.min(PANEL_WIDTH, gray.width);
-    // only the band where stash grids are drawn; results are offset back by `top`
     const top = Math.min(GRID_TOP, gray.height);
     const bandH = Math.min(GRID_BOTTOM, gray.height) - top;
     if (bandH <= 0) return [];
     const src = grayMat(gray);
-    const panel = src.roi(new cv.Rect(0, top, panelW, bandH));
+    const band = src.roi(new cv.Rect(0, top, panelW, bandH));
+    const bandF = new cv.Mat();
+    band.convertTo(bandF, cv.CV_32F);
+    band.delete();
+    src.delete();
 
+    // integral image of squared pixels: sq[(y)*(W+1)+x] = sum over [0,x) x [0,y)
+    const W1 = panelW + 1;
+    const sq = new Float64Array(W1 * (bandH + 1));
+    for (let y = 0; y < bandH; y++) {
+      let row = 0;
+      const g = (y + top) * gray.width;
+      for (let x = 0; x < panelW; x++) {
+        const v = gray.data[g + x];
+        row += v * v;
+        sq[(y + 1) * W1 + x + 1] = sq[y * W1 + x + 1] + row;
+      }
+    }
     // best score per position across all frame styles, and the frame size that produced it
     const resW = panelW;
     const best = new Float32Array(resW * bandH);
     const bestSize = new Int32Array(resW * bandH);
     const res = new cv.Mat();
     for (const t of this.frames) {
-      cv.matchTemplate(panel, t.mat, res, cv.TM_CCORR_NORMED, t.mask);
-      // read the Mat's size once: each property access crosses into wasm, and doing it per
-      // pixel cost ~40 ms per frame style
+      cv.matchTemplate(bandF, t.ring, res, cv.TM_CCORR);
+      // read the Mat's size once: each property access crosses into wasm
       const rows: number = res.rows;
       const cols: number = res.cols;
       const r = res.data32F as Float32Array;
+      // ring energy = outer box - inner box, from the four corners of each
+      const ow = t.width;
+      const oh = t.size * W1;
+      const iw = t.width - 2 * RING;
+      const ih = (t.size - 2 * RING) * W1;
+      const io = RING * W1 + RING;
       for (let y = 0; y < rows; y++) {
-        for (let x = 0; x < cols; x++) {
-          const v = r[y * cols + x];
-          const i = y * resW + x;
-          if (v > best[i]) {
-            best[i] = v;
-            bestSize[i] = t.size;
+        const rowR = y * cols;
+        const rowB = y * resW;
+        for (let x = 0, k = y * W1; x < cols; x++, k++) {
+          const num = r[rowR + x];
+          if (num <= 0) continue;
+          const j = k + io;
+          const energy =
+            sq[k + oh + ow] -
+            sq[k + ow] -
+            sq[k + oh] +
+            sq[k] -
+            (sq[j + ih + iw] - sq[j + iw] - sq[j + ih] + sq[j]);
+          if (energy <= 0) continue;
+          const v = num / Math.sqrt(energy * t.ringEnergy);
+          if (v > best[rowB + x]) {
+            best[rowB + x] = v;
+            bestSize[rowB + x] = t.size;
           }
         }
       }
     }
     res.delete();
-    panel.delete();
-    src.delete();
+    bandF.delete();
 
     const cands: Array<[number, number, number, number]> = [];
     for (let y = 0; y < bandH; y++) {
@@ -228,20 +287,7 @@ export class StashReader {
         }
       }
     }
-    cands.sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
-
-    const keep: Array<[number, number, number]> = [];
-    for (const [, x, y, s] of cands) {
-      // suppress anything closer than 60% of the smaller frame (cell pitch is never under 72 px)
-      const clear = keep.every(
-        ([kx, ky, ks]) =>
-          Math.max(Math.abs(x - kx), Math.abs(y - ky)) >
-          Math.floor(Math.min(s, ks) * 0.6),
-      );
-      if (clear && hasDarkMargin(gray, x, y)) keep.push([x, y, s]);
-    }
-    keep.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-    return keep.map(([x, y]) => [x, y]);
+    return selectCells(gray, cands).map(([x, y]) => [x, y]);
   }
 
   /** Stack count drawn in a cell: 0 if none, null if the digits can't be read. */
@@ -266,6 +312,29 @@ export class StashReader {
 }
 
 export { DIGIT_W, DIGIT_H };
+
+/**
+ * Pick cells from [score, x, y, frame size] candidates: strongest first, skipping anything
+ * closer than 60% of the smaller frame to a kept cell (cell pitch is never under 72 px), and
+ * keeping only positions with a dark margin inside the frame.
+ */
+function selectCells(
+  gray: GrayImage,
+  cands: Array<[number, number, number, number]>,
+): Array<[number, number, number]> {
+  cands.sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
+  const keep: Array<[number, number, number]> = [];
+  for (const [, x, y, s] of cands) {
+    const clear = keep.every(
+      ([kx, ky, ks]) =>
+        Math.max(Math.abs(x - kx), Math.abs(y - ky)) >
+        Math.floor(Math.min(s, ks) * 0.6),
+    );
+    if (clear && hasDarkMargin(gray, x, y)) keep.push([x, y, s]);
+  }
+  keep.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  return keep;
+}
 
 function grayMat(gray: GrayImage): any {
   const src = new cv.Mat(gray.height, gray.width, cv.CV_8UC1);
