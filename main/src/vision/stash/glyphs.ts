@@ -84,16 +84,26 @@ export function extractGlyphs(
   // at most MAX_DIGIT_W wide and share the first digit's top edge and height. Art without
   // the black outline is skipped while looking for the first digit. One decimal point may
   // sit in a wider gap between digits, on their baseline.
+  // The count is drawn at the top of the cell, and item art below it can reach further
+  // left than the first digit. So the topmost outlined glyph near the left edge sets the
+  // text line, the first digit is the leftmost glyph on that line (not the topmost: 6 and 8
+  // rise above 1-4), and glyphs wholly above or below the line are passed over.
   const run: Box[] = [];
   let point = -1; // number of digits before the decimal point
+  const near = boxes.filter(
+    (b) => b.x <= 22 * big && b.outline! >= MIN_OUTLINE,
+  );
+  const top = near.reduce<Box | undefined>(
+    (t, b) => (t && t.y <= b.y ? t : b),
+    undefined,
+  );
+  const start = top && near.find((b) => b.y < top.y + top.h);
+  // nothing digit-shaped near the left edge: no count drawn
+  if (!start || !digitShaped(start, big)) return [];
+  run.push(start);
   for (const b of boxes) {
-    if (!run.length) {
-      if (b.x > 22 * big) break; // nothing near the left edge: no count drawn
-      if (b.outline! < MIN_OUTLINE) continue;
-      if (!digitShaped(b, big)) break;
-      run.push(b);
-      continue;
-    }
+    if (b === start || b.x < start.x) continue;
+    if (b.y >= start.y + start.h || b.y + b.h <= start.y) continue;
     const last = run[run.length - 1];
     const end = last.x + last.w;
     const fits =
@@ -188,10 +198,17 @@ function outlineRatio(
   return total ? dark / total : 0;
 }
 const MAX_DIGIT_H = 20;
+// Share of a glyph's box that is white. Digits measure 0.29 ("7" at the largest text size)
+// to 0.55; thin strands of item art next to a count about 0.16.
+const MIN_FILL = 0.2;
 
 /** `big`: screen scale times MAX_TEXT_SCALE */
 function digitShaped(b: Box, big: number): boolean {
-  return b.w <= MAX_DIGIT_W * big && b.h <= MAX_DIGIT_H * big;
+  return (
+    b.w <= MAX_DIGIT_W * big &&
+    b.h <= MAX_DIGIT_H * big &&
+    b.area >= MIN_FILL * b.w * b.h
+  );
 }
 
 /** 8-connected components of non-zero pixels, as bounding boxes with pixel area. */
