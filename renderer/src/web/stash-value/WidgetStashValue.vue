@@ -155,7 +155,7 @@ import { DateTime } from "luxon";
 import Widget from "@/web/overlay/Widget.vue";
 import { MainProcess } from "@/web/background/IPC";
 import { usePoeninja, displayRounding } from "@/web/background/Prices";
-import { ITEM_BY_REF } from "@/assets/data";
+import { CLIENT_STRINGS, ITEM_BY_REF } from "@/assets/data";
 import { useI18nNs } from "@/web/i18n";
 import type {
   StashValueWidget,
@@ -333,6 +333,15 @@ export default defineComponent({
         (s) => px >= s.x + 4 && px < s.x + 78 && py >= s.y + 4 && py < s.y + 78,
       );
       if (!slot) return;
+      // The tab read last may no longer be open: an item checked on another tab lands over
+      // one of its slots all the same. Only learn the name of a stack whose size matches
+      // the count read in that slot.
+      const stack = stackSizeFromClipboard(e.clipboard);
+      if (stack === null || !slot.count) return;
+      const fits = slot.approx
+        ? stack >= slot.count && stack < slot.count + 100
+        : stack === slot.count;
+      if (!fits) return;
       const learned = (data.learned[read.tab] ??= {});
       if (learned[slot.key] === name) return;
       learned[slot.key] = name;
@@ -727,5 +736,15 @@ function itemNameFromClipboard(text: string): string | null {
   if (rarity === -1 || rarity + 1 >= lines.length) return null;
   const name = lines[rarity + 1].trim();
   return name && !name.startsWith("--") ? name : null;
+}
+
+/** "Stack Size: 1,575/5,000" -> 1575; null for items that don't stack */
+function stackSizeFromClipboard(text: string): number | null {
+  const prefix = CLIENT_STRINGS.STACK_SIZE;
+  const line = text.split(/\r?\n/).find((l) => l.startsWith(prefix));
+  if (!line) return null;
+  // the thousands separator depends on the client's language
+  const value = parseInt(line.slice(prefix.length).replace(/[^\d/]/g, ""), 10);
+  return Number.isNaN(value) ? null : value;
 }
 </script>
