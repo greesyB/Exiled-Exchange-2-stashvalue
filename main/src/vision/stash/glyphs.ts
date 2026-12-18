@@ -101,25 +101,28 @@ export function extractGlyphs(
       b.outline! >= MIN_OUTLINE &&
       Math.abs(b.y - run[0].y) <= 3 * big &&
       Math.abs(b.h - run[0].h) <= 3 * big;
-    if (fits && b.x <= end + 6 * big) {
-      run.push(b);
-      continue;
-    }
+    if (!fits) break;
+    // Look for the point before taking b as the next digit: in tight kerning ("30.2K") the
+    // digit after the point can sit within normal digit spacing of the one before it. At
+    // that spacing the point must stand clear of both digits, so that a speck of item art
+    // or a detached piece of a digit (the curl of a "5") in the gap isn't taken for one.
+    const adjacent = b.x <= end + 6 * big;
+    const clear = adjacent ? 1 : -1;
     const baseline = run[0].y + run[0].h;
     const dot =
-      fits && point < 0
+      point < 0
         ? dots.find(
             (d) =>
-              d.x >= end - 1 &&
+              d.x >= end + clear &&
               d.x <= end + 6 * big &&
-              d.x + d.w <= b.x + 1 &&
+              d.x + d.w <= b.x - clear &&
               b.x <= d.x + d.w + 6 * big &&
               Math.abs(d.y + d.h - baseline) <= 2 * big &&
               outlineRatio(image, rx, ry, w, h, label, d) >= MIN_OUTLINE,
           )
         : undefined;
-    if (!dot) break;
-    point = run.length;
+    if (dot) point = run.length;
+    else if (!adjacent) break;
     run.push(b);
   }
 
