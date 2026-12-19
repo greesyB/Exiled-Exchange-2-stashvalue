@@ -28,3 +28,6 @@ docs/.vitepress/dist
 docs/.vitepress/cache
 
 *.bin
+
+# Claude Code project notes (local)
+CLAUDE.md

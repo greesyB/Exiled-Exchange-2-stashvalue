@@ -138,6 +138,7 @@ import SettingsDebug from "./debug.vue";
 import SettingsMaps from "../map-check/settings-maps.vue";
 import SettingsStashSearch from "../stash-search/stash-search-editor.vue";
 import SettingsStopwatch from "../stopwatch/settings-stopwatch.vue";
+import SettingsStashValue from "../stash-value/settings-stash-value.vue";
 import SettingsItemSearch from "../item-search/settings-item-search.vue";
 import SettingsLeveling from "../leveling/settings-leveling.vue";
 import SettingsLibrary from "../library/settings-library.vue";
@@ -340,6 +341,8 @@ function menuByType(type?: string) {
       return [[SettingsStashSearch]];
     case "timer":
       return [[SettingsStopwatch]];
+    case "stash-value":
+      return [[SettingsStashValue]];
     case "item-check":
       return [[SettingsItemcheck, SettingsMaps]];
     case "price-check":

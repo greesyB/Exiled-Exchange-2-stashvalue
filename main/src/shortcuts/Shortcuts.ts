@@ -257,6 +257,36 @@ export class Shortcuts {
                 });
               })
               .catch(() => {});
+          } else if (entry.action.type === "stash-read") {
+            if (process.platform !== "win32") return;
+
+            const pressTime = Date.now();
+            const imageData = this.poeWindow.screenshot();
+            // Open the overlay to show the result; only after the capture, so it isn't in it.
+            this.overlay.assertOverlayActive();
+            this.ocrWorker
+              .readStashTab({
+                width: this.poeWindow.bounds.width,
+                height: this.poeWindow.bounds.height,
+                data: imageData,
+              })
+              .then((result) => {
+                this.logger.write(
+                  `info [StashRead] tab=${result.tab} score=${result.score.toFixed(2)} cells=${result.cellsDetected} ${result.method ?? ""} ${Math.round(result.elapsed)}ms`,
+                );
+                this.server.sendEventTo("last-active", {
+                  name: "MAIN->CLIENT::stash-read",
+                  payload: { pressTime, result, error: null },
+                });
+              })
+              .catch((e: unknown) => {
+                const error = e instanceof Error ? e.message : String(e);
+                this.logger.write(`error [StashRead] ${error}`);
+                this.server.sendEventTo("last-active", {
+                  name: "MAIN->CLIENT::stash-read",
+                  payload: { pressTime, result: null, error },
+                });
+              });
           }
         },
       );

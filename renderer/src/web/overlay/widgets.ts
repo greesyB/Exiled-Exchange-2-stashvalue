@@ -64,6 +64,36 @@ export interface PriceCheckWidget extends Widget {
   showItemCheck: boolean;
 }
 
+/** Stash data from versions that kept it in the config (now in stash-history.json). */
+export interface LegacyStashValueData {
+  tabs?: Record<
+    string,
+    {
+      slots: Record<string, { name: string | null; count: number }>;
+      readAt: number;
+    }
+  >;
+  slotNames?: Record<string, Record<string, string>>;
+  history?: Record<
+    string,
+    Array<{
+      at: number;
+      slots: Record<string, { name: string | null; count: number }>;
+    }>
+  >;
+  /** replaced by `sessionIdleMinutes` */
+  minSnapshotMinutes?: number;
+}
+
+export interface StashValueWidget extends Widget, LegacyStashValueData {
+  anchor: Anchor;
+  readKey: string | null;
+  /** layout name -> how many snapshots to keep (default 20) */
+  historyLimit: Record<string, number>;
+  /** a session ends once no tab has been read for this many minutes (default 10) */
+  sessionIdleMinutes: number;
+}
+
 export interface StopwatchWidget extends Widget {
   anchor: Anchor;
   toggleKey: string | null;

@@ -1,0 +1,160 @@
+// Stash Value snapshot history, stored by the host in apt-data/stash-history.json (next to
+// config.json) rather than in the config: the config is copied, compared and broadcast on
+// every save, and the settings window writes back a copy taken when it opened, which would
+// drop snapshots taken meanwhile.
+import { ref } from "vue";
+import { createGlobalState } from "@vueuse/core";
+
+export interface StashSnapshot {
+  at: number;
+  /** slot key -> stack count; empty slots are left out */
+  counts: Record<string, number>;
+  /** slot keys whose count was shown abbreviated ("19K"), so is a lower bound */
+  approx?: string[];
+  /** last time a read found these same counts (later than `at`) */
+  seen?: number;
+}
+
+/** One tab's part in a session. */
+export interface SessionTab {
+  /** `at` of the tab's snapshot before the session (its baseline); null: no earlier snapshot */
+  from: number | null;
+  /** when the baseline was last confirmed by a read: the time its change is measured from */
+  since: number | null;
+  /** `at` of the tab's snapshot that ends the session; equal to `from` while unchanged */
+  to: number;
+}
+
+/** A slot's change over a closed session. */
+export interface FrozenRow {
+  /** count change */
+  n: number;
+  /** a count on either side was abbreviated in game, so the change is approximate */
+  a?: true;
+  name?: string;
+  /** unit price in divines when the session's prices were frozen */
+  price?: number;
+}
+
+/**
+ * Tab reads taken together: the change of each tab read in it, vs that tab's snapshot from
+ * before the session. Timed from the baseline of `clockTab` (the first tab read that had
+ * one) to the last read.
+ */
+export interface StashSession {
+  /** tab -> its part, in the order the tabs were first read */
+  tabs: Record<string, SessionTab>;
+  clockTab: string | null;
+  /** time of the first read */
+  openedAt: number;
+  /** time of the latest read */
+  lastAt: number;
+  /** set once the session has ended (equal to `lastAt`) */
+  endedAt?: number;
+  /** tab -> slot key -> change, frozen when the session ends, so trimming snapshots can't alter it */
+  rows?: Record<string, Record<string, FrozenRow>>;
+  /** the frozen rows have had their prices filled in */
+  priced?: boolean;
+  /** "tab|key" rows left out of the totals */
+  excluded?: string[];
+  /** tabs left out of the totals */
+  excludedTabs?: string[];
+}
+
+export interface StashHistoryData {
+  version: 2;
+  /** tab -> slot key -> item name, as the reader's layout knows it */
+  names: Record<string, Record<string, string>>;
+  /** tab -> slot key -> item name learned by price-checking it (wins over `names`) */
+  learned: Record<string, Record<string, string>>;
+  /** tab -> snapshots, oldest first; the last one is the tab's current state */
+  history: Record<string, StashSnapshot[]>;
+  /** oldest first; the last one may still be open */
+  sessions: StashSession[];
+}
+
+const SAVE_DELAY_MS = 500;
+
+export const useStashHistory = createGlobalState(() => {
+  const data = ref<StashHistoryData | null>(null);
+  let loading: Promise<StashHistoryData> | null = null;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingSave: Promise<boolean> | null = null;
+  let resolvePending: ((ok: boolean) => void) | null = null;
+
+  function load(): Promise<StashHistoryData> {
+    loading ??= fetch("/stash-history")
+      .then((r) =>
+        r.ok ? (r.json() as Promise<Partial<StashHistoryData> | null>) : null,
+      )
+      .catch(() => null)
+      .then((stored) => {
+        data.value = {
+          version: 2,
+          names: stored?.names ?? {},
+          learned: stored?.learned ?? {},
+          history: stored?.history ?? {},
+          sessions: stored?.sessions ?? [],
+        };
+        return data.value;
+      });
+    return loading;
+  }
+
+  /** Schedule a write; resolves true once the host has stored it. */
+  function save(): Promise<boolean> {
+    clearTimeout(saveTimer);
+    pendingSave ??= new Promise((resolve) => {
+      resolvePending = resolve;
+    });
+    const promise = pendingSave;
+    saveTimer = setTimeout(() => {
+      const resolve = resolvePending!;
+      pendingSave = null;
+      resolvePending = null;
+      if (!data.value) return resolve(false);
+      fetch("/stash-history", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(data.value),
+      })
+        .then((r) => resolve(r.ok))
+        .catch(() => resolve(false));
+    }, SAVE_DELAY_MS);
+    return promise;
+  }
+
+  /** Item name for a slot: learned by price-checking, else from the layout. */
+  function nameOf(tab: string, key: string): string | null {
+    const d = data.value;
+    return d?.learned[tab]?.[key] ?? d?.names[tab]?.[key] ?? null;
+  }
+
+  /**
+   * Drop a tab's oldest snapshots beyond `limit`. Closed sessions keep their own copy of
+   * their changes; snapshots the open session uses are kept.
+   */
+  function trim(tab: string, limit: number) {
+    const snaps = data.value?.history[tab];
+    if (!snaps || snaps.length <= limit) return;
+    const open = data.value!.sessions.at(-1);
+    const part = open && !open.endedAt ? open.tabs[tab] : undefined;
+    let drop = snaps.length - limit;
+    if (part?.from != null) {
+      const keep = snaps.findIndex((s) => s.at === part.from);
+      if (keep !== -1) drop = Math.min(drop, keep);
+    }
+    if (drop <= 0) return;
+    snaps.splice(0, drop);
+    save();
+  }
+
+  function forget() {
+    if (!data.value) return;
+    data.value.history = {};
+    data.value.sessions = [];
+    save();
+  }
+
+  return { data, load, save, nameOf, trim, forget };
+});
