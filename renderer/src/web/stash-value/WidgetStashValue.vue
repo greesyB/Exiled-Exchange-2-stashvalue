@@ -324,8 +324,13 @@ export default defineComponent({
       const ratio = window.devicePixelRatio || 1;
       const px = (e.position.x - window.screenX) * ratio;
       const py = (e.position.y - window.screenY) * ratio;
+      const k = read.scale ?? 1; // cell size scales with the game window height
       const slot = read.slots.find(
-        (s) => px >= s.x + 4 && px < s.x + 78 && py >= s.y + 4 && py < s.y + 78,
+        (s) =>
+          px >= s.x + 4 * k &&
+          px < s.x + 78 * k &&
+          py >= s.y + 4 * k &&
+          py < s.y + 78 * k,
       );
       if (!slot) return;
       // The tab read last may no longer be open: an item checked on another tab lands over

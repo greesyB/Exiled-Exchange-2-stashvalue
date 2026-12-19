@@ -231,6 +231,8 @@ export interface StashReadResult {
   cellsDetected: number;
   /** "fixed": checked at the tab's known position; "search": found by scanning the panel */
   method?: "fixed" | "search";
+  /** game window height / 1440: the UI scale; slot cells are 85 px at 1440, times this */
+  scale?: number;
   slots: StashReadSlot[];
   elapsed: number;
 }

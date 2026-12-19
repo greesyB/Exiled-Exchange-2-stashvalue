@@ -11,6 +11,7 @@
     "fix": "eslint src --fix",
     "check-types": "tsc --noemit",
     "test:stash": "node test/stash/run.mjs",
+    "learn:small-digits": "node test/stash/run.mjs --entry learn-small-digits.ts",
     "format": "prettier . --write "
   },
   "author": {

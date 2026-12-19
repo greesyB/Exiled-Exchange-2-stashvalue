@@ -32,7 +32,10 @@
 //     whose offsets best land on the found cells is used.
 //  3. Stack counts are read from each cell's top-left corner by matching white glyphs against
 //     digit templates.
-// All constants are for 2560x1440 at the default UI scale.
+// All constants are for 2560x1440 at the default UI scale. The game scales its UI with the
+// window height, so other heights are handled by finding cells on a copy of the panel
+// scaled to 1440 px tall, then reading stack counts from the original pixels (digits blur
+// too much when resized).
 import { cv } from "../wasm-bindings";
 import type { ImageData } from "../utils";
 import type {
@@ -53,6 +56,7 @@ import {
   MAX_TEXT_SCALE,
   type GrayImage,
 } from "./glyphs";
+import { readSmallCount } from "./small-digits";
 
 const RING = 12; // frame ring thickness used for matching
 const CELL_THRESHOLD = 0.85; // TM_CCORR_NORMED score for a frame hit
@@ -62,6 +66,12 @@ const CELL_THRESHOLD = 0.85; // TM_CCORR_NORMED score for a frame hit
 const RECHECK_THRESHOLD = 0.8;
 const RECHECK_SLACK = 3; // px
 const PANEL_WIDTH = 900; // the stash panel lives at the left of the screen
+const REF_HEIGHT = 1440; // window height all constants are measured at
+
+/** Game window height relative to 1440 px: the factor the UI is drawn at. */
+export function screenScale(image: { height: number }): number {
+  return image.height / REF_HEIGHT;
+}
 // The stash panel never moves, so each layout's cells are checked where they always are
 // (within FIXED_SLACK px; calibrated cells land exactly, a few old ones a pixel off). A tab is
 // first screened on PROBE_CELLS spread-out cells; only plausible ones are checked in full.
@@ -218,7 +228,10 @@ export class StashReader {
   /** `image` is BGRA, as returned by OverlayController.screenshot(). */
   read(image: ImageData): StashReadResult {
     const started = performance.now();
+    const scale = screenScale(image);
     const gray = toGray(image);
+    // layout coordinates (at 1440 px) to game window coordinates
+    const px = (v: number) => Math.round(v * scale);
     const fixed = this.readFixed(gray);
     if (fixed) {
       const { layout, seen, hits } = fixed;
@@ -228,15 +241,15 @@ export class StashReader {
         const x = rx + dx;
         const y = ry + dy;
         // a slot whose frame wasn't seen is covered (tooltip, cursor item): don't guess
-        const read = seen[i] ? this.readCount(image, x, y) : null;
+        const read = seen[i] ? this.readCount(image, x, y, scale) : null;
         return {
           key,
           name: layout.slots[key] ?? null,
           count: read ? read.count : null,
           ...(read && read.count === null ? { unreadable: true } : {}),
           ...(read?.approx ? { approx: true } : {}),
-          x,
-          y,
+          x: px(x),
+          y: px(y),
         };
       });
       return {
@@ -245,6 +258,7 @@ export class StashReader {
         precision: 1,
         cellsDetected: hits,
         method: "fixed",
+        scale,
         slots,
         elapsed: performance.now() - started,
       };
@@ -267,15 +281,15 @@ export class StashReader {
             hasDarkMargin(gray, x, y);
         }
         // a slot whose frame wasn't seen is covered (tooltip, cursor item): don't guess
-        const read = seen ? this.readCount(image, x, y) : null;
+        const read = seen ? this.readCount(image, x, y, scale) : null;
         slots.push({
           key,
           name: layout.slots[key] ?? null,
           count: read ? read.count : null,
           ...(read && read.count === null ? { unreadable: true } : {}),
           ...(read?.approx ? { approx: true } : {}),
-          x,
-          y,
+          x: px(x),
+          y: px(y),
         });
       }
     }
@@ -286,6 +300,7 @@ export class StashReader {
       precision: match ? match.precision : 0,
       cellsDetected: cells.length,
       method: "search",
+      scale,
       slots,
       elapsed: performance.now() - started,
     };
@@ -508,19 +523,24 @@ export class StashReader {
   }
 
   /** Stack count drawn in a cell: 0 if none, null if the digits can't be read. */
+  /** `x`, `y`: cell origin in layout coordinates (at 1440 px). */
   readCount(
     image: ImageData,
     x: number,
     y: number,
+    scale = 1,
   ): { count: number | null; approx: boolean } {
+    const rx = Math.round((x + 8) * scale);
+    const ry = Math.round((y + 8) * scale);
+    const rw = Math.round(64 * scale);
     // tall enough for counts at the largest text size
-    const glyphs = extractGlyphs(
-      image,
-      x + 8,
-      y + 8,
-      64,
-      Math.round(34 * MAX_TEXT_SCALE),
-    );
+    const rh = Math.round(34 * MAX_TEXT_SCALE * scale);
+    if (scale < 1) {
+      // digits are too small to cut out cleanly: match templates in place
+      const text = readSmallCount(image, rx, ry, rw, rh, scale);
+      return text === null ? { count: null, approx: false } : parseCount(text);
+    }
+    const glyphs = extractGlyphs(image, rx, ry, rw, rh, undefined, scale);
     if (!glyphs.length) return { count: 0, approx: false };
     let text = "";
     for (const g of glyphs) {
@@ -532,12 +552,20 @@ export class StashReader {
       if (!m || m.score < 0.5) return { count: null, approx: false };
       text += m.digit;
     }
-    // large stacks are drawn truncated to the hundred, e.g. "21.6K" for 21,600-21,699, or
-    // "19K" when the hundreds digit is zero; any other decimal point makes it unreadable
-    const k = /^(\d+(?:\.\d)?)K$/.exec(text);
-    if (k) return { count: Math.round(Number(k[1]) * 1000), approx: true };
-    return { count: /^\d+$/.test(text) ? Number(text) : null, approx: false };
+    return parseCount(text);
   }
+}
+
+/** Count from the glyphs read; "" is an empty cell. */
+function parseCount(text: string): { count: number | null; approx: boolean } {
+  if (!text) return { count: 0, approx: false };
+  // no count is drawn as "0" or with a leading zero: a misread
+  if (text.startsWith("0")) return { count: null, approx: false };
+  // large stacks are drawn truncated to the hundred, e.g. "21.6K" for 21,600-21,699, or
+  // "19K" when the hundreds digit is zero; any other decimal point makes it unreadable
+  const k = /^(\d+(?:\.\d)?)K$/.exec(text);
+  if (k) return { count: Math.round(Number(k[1]) * 1000), approx: true };
+  return { count: /^\d+$/.test(text) ? Number(text) : null, approx: false };
 }
 
 export { DIGIT_W, DIGIT_H };
@@ -571,9 +599,13 @@ function grayMat(gray: GrayImage): any {
   return src;
 }
 
-/** Grayscale copy of the stash panel (the left PANEL_WIDTH px; coordinates unchanged). */
+/**
+ * Grayscale copy of the stash panel (the left PANEL_WIDTH px at 1440 px), scaled to 1440 px
+ * tall so layout coordinates apply at any window height.
+ */
 export function toGray(image: ImageData): GrayImage {
-  const width = Math.min(PANEL_WIDTH, image.width);
+  const scale = screenScale(image);
+  const width = Math.min(Math.round(PANEL_WIDTH * scale), image.width);
   const out = new Uint8Array(width * image.height);
   const d = image.data;
   for (let y = 0; y < image.height; y++) {
@@ -584,7 +616,23 @@ export function toGray(image: ImageData): GrayImage {
       out[i] = Math.round(0.114 * d[j] + 0.587 * d[j + 1] + 0.299 * d[j + 2]);
     }
   }
-  return { width, height: image.height, data: out };
+  const gray = { width, height: image.height, data: out };
+  if (scale === 1) return gray;
+  const src = grayMat(gray);
+  const dst = new cv.Mat();
+  const size = new cv.Size(Math.round(width / scale), REF_HEIGHT);
+  // linear when enlarging: cubic and Lanczos overshoot thin frame edges and pull faint
+  // frames under the threshold; area averaging when shrinking
+  const interp = scale < 1 ? cv.INTER_LINEAR : cv.INTER_AREA;
+  cv.resize(src, dst, size, 0, 0, interp);
+  const scaled = {
+    width: dst.cols,
+    height: dst.rows,
+    data: new Uint8Array(dst.data),
+  };
+  src.delete();
+  dst.delete();
+  return scaled;
 }
 
 /** Real cells have a near-black margin just inside the frame; frame-like background art
@@ -683,6 +731,23 @@ export function rankLayouts(cells: Array<[number, number]>): LayoutMatch[] {
         if (hit > best.hit) best = { hit, dx, dy };
       }
     }
+    // the anchor that won may itself be a few px off (any offset within the tolerance
+    // scores the same): centre the layout on the median residual of the cells it matches
+    const rdx: number[] = [];
+    const rdy: number[] = [];
+    for (const [rx, ry] of sig) {
+      const c = cells.find(
+        ([cx, cy]) =>
+          Math.abs(rx + best.dx - cx) <= tol &&
+          Math.abs(ry + best.dy - cy) <= tol,
+      );
+      if (c) {
+        rdx.push(c[0] - rx - best.dx);
+        rdy.push(c[1] - ry - best.dy);
+      }
+    }
+    best.dx += median(rdx);
+    best.dy += median(rdy);
     const explained = cells.filter(([cx, cy]) =>
       sig.some(
         ([rx, ry]) =>
@@ -742,4 +807,10 @@ function isDetected(
       Math.abs(cx - x) <= LAYOUT_TOLERANCE &&
       Math.abs(cy - y) <= LAYOUT_TOLERANCE,
   );
+}
+
+function median(values: number[]): number {
+  if (!values.length) return 0;
+  const s = [...values].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
 }
