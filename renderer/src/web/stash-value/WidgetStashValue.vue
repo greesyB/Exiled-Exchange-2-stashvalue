@@ -70,12 +70,7 @@
             </option>
           </select>
           <div v-if="view.prev" class="text-gray-500">
-            {{
-              t(":vs_previous", [
-                ago(view.prev.at),
-                span(view.at - view.prev.at),
-              ])
-            }}
+            {{ t(":vs_previous", [span(view.at - view.prev.at)]) }}
           </div>
           <div
             v-if="unchanged && unchanged.tab === view.tab"

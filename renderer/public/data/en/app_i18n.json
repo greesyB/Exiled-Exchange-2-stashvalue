@@ -306,7 +306,7 @@
     "minutes_ago": "{0} min ago",
     "hours_ago": "{0} h ago",
     "snapshot": "Snapshot",
-    "vs_previous": "Changes vs preceding snapshot ({0}, {1} earlier)",
+    "vs_previous": "Changes vs preceding snapshot (taken {0} before this one)",
     "per_hour": "/h",
     "per_hour_title": "Combined change of the tabs in the latest snapshot window ({0}), each vs its preceding snapshot, at current prices",
     "history": "Snapshots kept per tab type",
