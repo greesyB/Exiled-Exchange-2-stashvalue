@@ -56,7 +56,7 @@ import {
   MAX_TEXT_SCALE,
   type GrayImage,
 } from "./glyphs";
-import { readSmallCount } from "./small-digits";
+import { readSmallCount, type SmallReadContext } from "./small-digits";
 
 const RING = 12; // frame ring thickness used for matching
 const CELL_THRESHOLD = 0.85; // TM_CCORR_NORMED score for a frame hit
@@ -232,6 +232,7 @@ export class StashReader {
     const gray = toGray(image);
     // layout coordinates (at 1440 px) to game window coordinates
     const px = (v: number) => Math.round(v * scale);
+    const small: SmallReadContext = {}; // the text size, once a count shows it
     const fixed = this.readFixed(gray);
     if (fixed) {
       const { layout, seen, hits } = fixed;
@@ -241,7 +242,7 @@ export class StashReader {
         const x = rx + dx;
         const y = ry + dy;
         // a slot whose frame wasn't seen is covered (tooltip, cursor item): don't guess
-        const read = seen[i] ? this.readCount(image, x, y, scale) : null;
+        const read = seen[i] ? this.readCount(image, x, y, scale, small) : null;
         return {
           key,
           name: layout.slots[key] ?? null,
@@ -281,7 +282,7 @@ export class StashReader {
             hasDarkMargin(gray, x, y);
         }
         // a slot whose frame wasn't seen is covered (tooltip, cursor item): don't guess
-        const read = seen ? this.readCount(image, x, y, scale) : null;
+        const read = seen ? this.readCount(image, x, y, scale, small) : null;
         slots.push({
           key,
           name: layout.slots[key] ?? null,
@@ -529,6 +530,7 @@ export class StashReader {
     x: number,
     y: number,
     scale = 1,
+    small: SmallReadContext = {},
   ): { count: number | null; approx: boolean } {
     const rx = Math.round((x + 8) * scale);
     const ry = Math.round((y + 8) * scale);
@@ -537,7 +539,7 @@ export class StashReader {
     const rh = Math.round(34 * MAX_TEXT_SCALE * scale);
     if (scale < 1) {
       // digits are too small to cut out cleanly: match templates in place
-      const text = readSmallCount(image, rx, ry, rw, rh, scale);
+      const text = readSmallCount(image, rx, ry, rw, rh, scale, small);
       return text === null ? { count: null, approx: false } : parseCount(text);
     }
     const glyphs = extractGlyphs(image, rx, ry, rw, rh, undefined, scale);

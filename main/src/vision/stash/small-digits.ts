@@ -46,6 +46,17 @@ const MIN_SCORE = 0.65;
 /** Outline share of an unexplained blob that makes the count unreadable (digits 0.5+). */
 const UNREAD_OUTLINE = 0.45;
 const MAX_GLYPHS = 7;
+/** A first glyph this good, this far ahead of every other text size, settles the text size. */
+const DECISIVE_SCORE = 0.85;
+const DECISIVE_MARGIN = 0.1;
+
+/**
+ * State shared by the reads of one screenshot. The text size is one game setting, so once a
+ * count shows it clearly, the other counts are matched against that size's templates only.
+ */
+export interface SmallReadContext {
+  textSize?: string;
+}
 
 const cache = new Map<number, Prepared[]>();
 
@@ -95,8 +106,11 @@ export function readSmallCount(
   rw: number,
   rh: number,
   scale: number,
+  ctx: SmallReadContext = {},
 ): string | null {
-  const sets = prepared(scale);
+  const all = prepared(scale);
+  const known = all.find((p) => p.name === ctx.textSize);
+  const sets = known ? [known] : all;
   const patch = new Float64Array(64 * 64);
   const lo = (x: number, y: number) => {
     const j = ((ry + y) * image.width + rx + x) * 4;
@@ -141,11 +155,17 @@ export function readSmallCount(
     );
 
   // the text size whose templates fit the first glyph best
-  let set = sets[0];
-  let cur = first(set);
-  for (const p of sets.slice(1)) {
-    const c = first(p);
-    if (c.score > cur.score) [set, cur] = [p, c];
+  const firsts = sets
+    .map((p) => ({ p, c: first(p) }))
+    .sort((a, b) => b.c.score - a.c.score);
+  const set = firsts[0].p;
+  let cur = firsts[0].c;
+  if (
+    !known &&
+    cur.score >= DECISIVE_SCORE &&
+    cur.score - (firsts[1]?.c.score ?? 0) >= DECISIVE_MARGIN
+  ) {
+    ctx.textSize = set.name;
   }
 
   const gapSlack = Math.max(3, Math.round(set.height / 4));
