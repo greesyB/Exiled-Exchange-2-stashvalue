@@ -289,7 +289,7 @@
   "stash_value": {
     "name": "Stash Value",
     "read_key": "Value the open stash tab",
-    "help": "Open a Currency, Essence, Fragment or other fixed-layout stash tab and press the hotkey. Works at 2560x1440 with the default UI scale. To name an unknown slot, price-check the item in it while the tab is open.",
+    "help": "Open a Currency, Essence, Fragment or other fixed-layout stash tab and press the hotkey. Works at 2560x1440 or 1920x1080 with the default UI scale. To name an unknown slot, price-check the item in it while the tab is open.",
     "forget": "Forget all snapshots",
     "forget_confirm": "Click again to delete all snapshots (cannot be undone)",
     "net_worth": "Net worth",
