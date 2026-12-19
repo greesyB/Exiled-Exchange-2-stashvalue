@@ -80,6 +80,8 @@ export interface LegacyStashValueData {
       slots: Record<string, { name: string | null; count: number }>;
     }>
   >;
+  /** replaced by `sessionIdleMinutes` */
+  minSnapshotMinutes?: number;
 }
 
 export interface StashValueWidget extends Widget, LegacyStashValueData {
@@ -87,8 +89,8 @@ export interface StashValueWidget extends Widget, LegacyStashValueData {
   readKey: string | null;
   /** layout name -> how many snapshots to keep (default 20) */
   historyLimit: Record<string, number>;
-  /** a read with no changes within this many minutes of the latest snapshot is not saved */
-  minSnapshotMinutes: number;
+  /** a session ends once no tab has been read for this many minutes (default 10) */
+  sessionIdleMinutes: number;
 }
 
 export interface StopwatchWidget extends Widget {

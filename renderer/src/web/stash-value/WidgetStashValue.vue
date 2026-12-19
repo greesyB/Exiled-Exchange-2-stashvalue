@@ -2,50 +2,310 @@
   <Widget :config="config" move-handles="tl" :inline-edit="false">
     <div
       class="widget-default-style flex flex-col gap-1 p-2"
-      style="width: 36rem"
+      style="width: 48rem"
     >
       <div class="flex items-baseline gap-2">
         <span class="font-bold">{{ t(":name") }}</span>
-        <span class="text-gray-400">{{ t(":total") }}</span>
+        <span class="text-gray-400">{{ t(":net_worth") }}</span>
         <span>{{ fmt(grandTotal) }}</span>
-        <template v-if="recent">
-          <span :class="signClass(recent.net)" :title="recent.title">{{
-            fmt(recent.net, true)
-          }}</span>
-          <span
-            v-if="recent.perHour != null"
-            :class="signClass(recent.perHour)"
-            :title="recent.title"
-            >({{ fmt(recent.perHour, true) }}{{ t(":per_hour") }})</span
+        <div class="ml-auto flex gap-px rounded bg-gray-800 p-px">
+          <button
+            v-for="m in modes"
+            :key="m"
+            class="rounded px-2"
+            :class="mode === m ? 'bg-gray-600' : 'text-gray-400'"
+            @click="mode = m"
           >
-        </template>
+            {{ t(`:mode_${m}`) }}
+          </button>
+        </div>
       </div>
 
       <div v-if="error" class="rounded bg-red-900 px-2 py-1">{{ error }}</div>
-      <div v-else-if="!view" class="text-gray-400">
+      <div v-else-if="!tabList.length" class="text-gray-400">
         {{ lastRead && !lastRead.tab ? t(":no_tab") : t(":hint") }}
       </div>
 
-      <div v-if="view" class="flex gap-2 border-t border-gray-700 pt-1">
-        <!-- stored tabs: click to switch without reading the screen again -->
-        <div class="flex w-28 shrink-0 flex-col gap-px">
+      <!-- the session picked in the list, else the latest -->
+      <div
+        v-if="card"
+        class="flex flex-col gap-0.5 rounded border border-gray-700 px-2 py-1"
+      >
+        <div class="flex items-center gap-2">
+          <span class="font-bold">{{ t(":session") }}</span>
+          <span
+            v-if="card.open"
+            class="rounded bg-green-900 px-1 text-xs text-green-300"
+            >{{ t(":session_open") }}</span
+          >
+          <span v-else class="text-gray-500">{{
+            dateTime(card.session.openedAt)
+          }}</span>
+          <span
+            v-if="card.perHour != null"
+            class="ml-auto text-lg"
+            :class="signClass(card.perHour)"
+            >{{ fmt(card.perHour, true) }}{{ t(":per_hour") }}</span
+          >
+          <button
+            v-if="card.open"
+            class="btn"
+            :class="{ 'ml-auto': card.perHour == null }"
+            @click="endCard"
+          >
+            {{ t(":end_session") }}
+          </button>
+        </div>
+        <div class="flex items-baseline gap-3">
+          <span v-if="card.start != null" class="text-gray-400">
+            {{ clockTime(card.start) }} → {{ clockTime(card.end) }} ·
+            {{ span(card.end - card.start) }}
+          </span>
+          <span v-else class="text-gray-400">{{ t(":no_clock") }}</span>
+          <span class="ml-auto text-gray-400">{{ t(":revenue") }}</span>
+          <span class="text-green-400">{{ fmt(card.revenue) }}</span>
+          <span class="text-gray-400">{{ t(":cost") }}</span>
+          <span class="text-red-400">{{ fmt(card.cost) }}</span>
+          <span class="text-gray-400">{{ t(":net") }}</span>
+          <span :class="signClass(card.net)">{{ fmt(card.net, true) }}</span>
+        </div>
+        <div
+          v-if="card.session.clockTab && card.start != null"
+          class="text-gray-500"
+        >
+          {{
+            t(":timed_from", [
+              tabLabel(card.session.clockTab),
+              clockTime(card.start),
+            ])
+          }}
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <div
+            v-for="tb in card.tabs"
+            :key="tb.tab"
+            class="flex items-center gap-1.5 rounded bg-gray-800 px-1.5"
+          >
+            <span :class="{ 'text-gray-500 line-through': tb.excluded }">{{
+              tabLabel(tb.tab)
+            }}</span>
+            <span
+              v-if="tb.isNew"
+              class="text-gray-400"
+              :title="t(':tab_new_title')"
+              >{{ t(":tab_new") }}</span
+            >
+            <span v-else-if="tb.missing" class="text-orange-400">{{
+              t(":tab_missing")
+            }}</span>
+            <span
+              v-else
+              :class="tb.excluded ? 'text-gray-500' : signClass(tb.net)"
+              >{{ fmt(tb.net, true) }}</span
+            >
+            <span
+              v-if="tb.stale && tb.since != null"
+              class="text-orange-400"
+              :title="t(':tab_stale_title')"
+              >{{ t(":tab_stale", [ago(tb.since)]) }}</span
+            >
+            <i
+              v-if="tb.tab === card.session.clockTab"
+              class="fas fa-stopwatch text-gray-300"
+              :title="t(':clock_tab')"
+            ></i>
+            <button
+              v-else-if="tb.since != null"
+              class="text-gray-600 hover:text-gray-200"
+              :title="t(':time_from_tab')"
+              @click="setClock(tb.tab)"
+            >
+              <i class="fas fa-stopwatch"></i>
+            </button>
+            <button
+              v-if="!tb.isNew"
+              class="text-gray-600 hover:text-gray-200"
+              :title="t(tb.excluded ? ':include_tab' : ':exclude_tab')"
+              @click="toggleTab(tb.tab)"
+            >
+              <i :class="tb.excluded ? 'fas fa-eye' : 'fas fa-eye-slash'"></i>
+            </button>
+          </div>
+        </div>
+        <div v-if="card.notRead.length" class="text-gray-400">
+          {{ t(":not_read", [card.notRead.map(tabLabel).join(", ")]) }}
+        </div>
+      </div>
+
+      <!-- Sessions: every session, and the changes of the one picked -->
+      <div
+        v-if="mode === 'sessions' && card"
+        class="flex gap-2 border-t border-gray-700 pt-1"
+      >
+        <div
+          class="flex max-h-[50vh] w-40 shrink-0 flex-col gap-px overflow-y-auto"
+        >
+          <button
+            v-for="item in sessionList"
+            :key="item.idx"
+            class="flex items-baseline gap-1 rounded px-1.5 py-0.5 text-left"
+            :class="
+              item.idx === card.idx
+                ? 'bg-gray-700'
+                : 'text-gray-400 hover:bg-gray-800'
+            "
+            @click="selectedSession = item.idx"
+          >
+            <span class="truncate">{{ dateTime(item.at) }}</span>
+            <span
+              class="ml-auto whitespace-nowrap text-xs"
+              :class="signClass(item.net)"
+              >{{ fmt(item.net, true) }}</span
+            >
+          </button>
+        </div>
+        <div class="flex max-h-[50vh] min-w-0 flex-1 flex-col overflow-y-auto">
+          <div class="flex gap-2 pb-0.5 text-xs text-gray-500">
+            <span class="w-6 shrink-0"></span>
+            <span class="flex-1">{{ t(":col_item") }}</span>
+            <span class="w-24">{{ t(":col_tab") }}</span>
+            <span class="w-16 text-right">{{ t(":col_count") }}</span>
+            <span class="w-16 text-right">{{ t(":col_price") }}</span>
+            <span class="w-20 text-right">{{ t(":col_change") }}</span>
+            <span class="w-5"></span>
+          </div>
+          <div v-if="!card.rows.length" class="text-gray-500">
+            {{ t(":no_changes") }}
+          </div>
+          <div
+            v-for="row in card.rows"
+            :key="`${row.tab}|${row.key}`"
+            class="flex items-center gap-2 py-0.5"
+            :class="{
+              'opacity-40': row.excluded || card.excludedTabs.has(row.tab),
+            }"
+          >
+            <div class="h-6 w-6 shrink-0">
+              <img
+                v-if="iconOf(row.name)"
+                :src="iconOf(row.name)!"
+                class="max-h-full max-w-full"
+              />
+            </div>
+            <span
+              class="flex-1 truncate"
+              :class="{
+                'italic text-gray-500': !row.name,
+                'line-through': row.excluded,
+              }"
+              >{{ row.name ?? t(":unknown_slot", [row.key]) }}</span
+            >
+            <span class="w-24 truncate text-gray-400">{{
+              tabLabel(row.tab)
+            }}</span>
+            <span
+              class="w-16 whitespace-nowrap text-right"
+              :class="signClass(row.n)"
+              :title="row.approx ? t(':approx_title') : undefined"
+              >{{ row.approx ? "~" : "" }}{{ row.n > 0 ? "+" : ""
+              }}{{ row.n }}</span
+            >
+            <span class="w-16 whitespace-nowrap text-right text-gray-400">{{
+              row.price != null ? fmt(row.price) : "—"
+            }}</span>
+            <span
+              class="w-20 whitespace-nowrap text-right"
+              :class="signClass(row.change ?? 0)"
+              >{{ row.change != null ? fmt(row.change, true) : "—" }}</span
+            >
+            <button
+              class="w-5 text-gray-600 hover:text-gray-200"
+              :title="t(row.excluded ? ':include_row' : ':exclude_row')"
+              @click="toggleRow(row.tab, row.key)"
+            >
+              <i :class="row.excluded ? 'fas fa-undo' : 'fas fa-times'"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tabs: stored tabs, and every item in them or one tab's snapshots -->
+      <div
+        v-if="mode === 'tabs' && tabList.length"
+        class="flex gap-2 border-t border-gray-700 pt-1"
+      >
+        <div class="flex w-32 shrink-0 flex-col gap-px">
+          <button
+            class="flex flex-col rounded px-1.5 py-0.5 text-left"
+            :class="showAll ? 'bg-gray-700' : 'text-gray-400 hover:bg-gray-800'"
+            @click="showAll = true"
+          >
+            <span class="truncate">{{ t(":all_tabs") }}</span>
+            <span class="text-xs text-gray-500">{{ fmt(grandTotal) }}</span>
+          </button>
           <button
             v-for="entry in tabList"
             :key="entry.tab"
             class="flex flex-col rounded px-1.5 py-0.5 text-left"
             :class="
-              entry.tab === view.tab
+              !showAll && view && entry.tab === view.tab
                 ? 'bg-gray-700'
                 : 'text-gray-400 hover:bg-gray-800'
             "
             @click="selectTab(entry.tab)"
           >
-            <span class="truncate">{{ entry.label }}</span>
+            <span class="flex items-center gap-1 truncate"
+              >{{ entry.label
+              }}<span
+                v-if="entry.inSession"
+                class="h-1.5 w-1.5 shrink-0 rounded-full bg-green-400"
+                :title="t(':in_session')"
+              ></span
+            ></span>
             <span class="text-xs text-gray-500">{{ fmt(entry.total) }}</span>
           </button>
         </div>
 
-        <div class="flex min-w-0 flex-1 flex-col gap-1">
+        <!-- every item across the stored tabs, at their latest snapshots -->
+        <div
+          v-if="showAll"
+          class="flex max-h-[50vh] min-w-0 flex-1 flex-col overflow-y-auto"
+        >
+          <div
+            v-for="row in allRows"
+            :key="`${row.tab}|${row.key}`"
+            class="flex items-center gap-2 py-0.5"
+          >
+            <div class="h-6 w-6 shrink-0">
+              <img
+                v-if="row.icon"
+                :src="row.icon"
+                class="max-h-full max-w-full"
+              />
+            </div>
+            <span
+              class="flex-1 truncate"
+              :class="{ 'italic text-gray-500': !row.name }"
+              >{{ row.name ?? t(":unknown_slot", [row.key]) }}</span
+            >
+            <span class="w-24 truncate text-gray-400">{{
+              tabLabel(row.tab)
+            }}</span>
+            <span
+              class="w-20 whitespace-nowrap text-right text-gray-400"
+              :title="row.approx ? t(':approx_title') : undefined"
+              >×{{ row.approx ? "~" : "" }}{{ row.count }}</span
+            >
+            <span
+              class="w-20 whitespace-nowrap text-right"
+              :title="row.approx ? t(':approx_title') : undefined"
+              >{{ row.approx && row.div != null ? "~" : ""
+              }}{{ row.div != null ? fmt(row.div) : "—" }}</span
+            >
+          </div>
+        </div>
+
+        <div v-else-if="view" class="flex min-w-0 flex-1 flex-col gap-1">
           <div class="flex items-baseline gap-2">
             <span class="font-bold">{{ tabLabel(view.tab) }}</span>
             <span>{{ fmt(view.total) }}</span>
@@ -167,13 +427,23 @@ import { STASH_TAB_TYPES } from "@ipc/stash-tab-types";
 import {
   useStashHistory,
   type StashHistoryData,
+  type StashSession,
   type StashSnapshot,
 } from "./history";
+import {
+  buildSessions,
+  closeExpired,
+  endSession,
+  priceSessions,
+  recordRead,
+  rowId,
+  summarize,
+} from "./sessions";
 
 /** How long a read stays usable for naming slots by price-checking them. */
 const LABEL_WINDOW_MS = 10 * 60 * 1000;
 export const DEFAULT_HISTORY_LIMIT = 20;
-export const DEFAULT_MIN_SNAPSHOT_MINUTES = 2;
+export const DEFAULT_SESSION_IDLE_MINUTES = 10;
 
 interface Row {
   key: string;
@@ -229,8 +499,29 @@ export default defineComponent({
     }
     props.config.wmTitle ||= "Stash Value";
     props.config.historyLimit ??= {};
-    props.config.minSnapshotMinutes ??= DEFAULT_MIN_SNAPSHOT_MINUTES;
-    store.load().then((data) => migrateLegacy(data));
+    props.config.sessionIdleMinutes ??= DEFAULT_SESSION_IDLE_MINUTES;
+    delete props.config.minSnapshotMinutes; // replaced by sessions
+
+    function idleMs() {
+      return (
+        (props.config.sessionIdleMinutes ?? DEFAULT_SESSION_IDLE_MINUTES) *
+        60_000
+      );
+    }
+
+    store.load().then((data) => {
+      migrateLegacy(data);
+      const hasHistory = Object.values(data.history).some((s) => s.length);
+      if (!data.sessions.length && hasHistory) {
+        // history from before sessions existed
+        buildSessions(data, Date.now(), idleMs(), store.nameOf);
+        store.save();
+      } else if (closeExpired(data, Date.now(), idleMs(), store.nameOf)) {
+        store.save();
+      }
+    });
+    // ended sessions freeze their prices, so have them ready
+    queuePricesFetch();
     // apply lowered snapshot limits once settings are saved (the config is replaced then)
     watch(
       () => props.config.historyLimit,
@@ -283,13 +574,18 @@ export default defineComponent({
       null,
     );
     const error = shallowRef<string | null>(null);
-    /** set when the last read changed nothing and was not saved; `at` = latest snapshot */
+    /** set when the last read changed nothing; `at` = the tab's latest snapshot */
     const unchanged = shallowRef<{ tab: string; at: number } | null>(null);
+    const mode = shallowRef<"tabs" | "sessions">("tabs");
     /** tab picked in the sidebar; a new read switches to the tab that was read */
     const selectedTab = shallowRef<string | null>(null);
+    /** "All tabs" is picked in the sidebar */
+    const showAll = shallowRef(false);
+    /** index of the session picked in the list; null = the latest */
+    const selectedSession = shallowRef<number | null>(null);
     /** per tab: index of the snapshot being viewed (default: the latest) */
     const viewIdx = ref<Record<string, number>>({});
-    /** clock for the "ago" labels; advanced only when a visible label would change */
+    /** clock for the "ago" labels and session expiry; advanced only when something changes */
     const now = shallowRef(Date.now());
 
     const readHandler = MainProcess.onEvent(
@@ -303,6 +599,8 @@ export default defineComponent({
         if (e.result?.tab) {
           const tab = e.result.tab;
           selectedTab.value = tab;
+          showAll.value = false;
+          selectedSession.value = null;
           if (mergeRead(data, e.result)) {
             queuePricesFetch();
           } else {
@@ -355,15 +653,12 @@ export default defineComponent({
     });
 
     /**
-     * Fold a read into the tab's history as a new snapshot. Returns false (and changes
-     * nothing) when no count changed and the latest snapshot is younger than
-     * `minSnapshotMinutes`.
+     * Fold a read into the tab's history and the open session. Unreadable slots keep their
+     * previous counts. Returns false when no count changed.
      */
     function mergeRead(data: StashHistoryData, read: StashReadResult): boolean {
-      const cfg = props.config;
       const tab = read.tab!;
-      const history = (data.history[tab] ??= []);
-      const latest = history[history.length - 1] as StashSnapshot | undefined;
+      const latest = data.history[tab]?.at(-1);
       const merged: Record<string, number> = { ...latest?.counts };
       const approx = new Set(latest?.approx);
       const names = (data.names[tab] ??= {});
@@ -379,33 +674,25 @@ export default defineComponent({
       const counts = Object.fromEntries(
         Object.entries(merged).filter(([, n]) => n > 0),
       );
-      for (const key of approx) if (!counts[key]) approx.delete(key);
-
-      const minMs =
-        (cfg.minSnapshotMinutes ?? DEFAULT_MIN_SNAPSHOT_MINUTES) * 60_000;
-      if (
-        latest &&
-        Date.now() - latest.at < minMs &&
-        sameCounts(latest.counts, counts)
-      ) {
-        // no new snapshot, but keep what is known about the counts current (e.g. a stack
-        // first read as "19K" by a reader that didn't flag abbreviations)
-        const known = [...approx].sort();
-        if (known.join() !== [...(latest.approx ?? [])].sort().join()) {
-          if (known.length) latest.approx = known;
-          else delete latest.approx;
-          store.save();
-        }
-        return false;
-      }
-
-      const snapshot: StashSnapshot = { at: Date.now(), counts };
-      if (approx.size) snapshot.approx = [...approx];
-      history.push(snapshot);
-      const limit = cfg.historyLimit[tab] ?? DEFAULT_HISTORY_LIMIT;
-      if (history.length > limit) history.splice(0, history.length - limit);
+      const changed = recordRead(
+        data,
+        tab,
+        counts,
+        [...approx],
+        Date.now(),
+        idleMs(),
+        store.nameOf,
+      );
+      afterEnd(data);
+      store.trim(tab, props.config.historyLimit[tab] ?? DEFAULT_HISTORY_LIMIT);
       store.save();
-      return true;
+      return changed;
+    }
+
+    /** Freeze the prices of ended sessions, once prices are loaded. */
+    function afterEnd(data: StashHistoryData): boolean {
+      if (!pricesVersion.value) return false;
+      return priceSessions(data, store.nameOf, unitPrice);
     }
 
     // findPriceByQuery scans the whole price database text, so remember unit prices until
@@ -427,6 +714,10 @@ export default defineComponent({
       return p;
     }
 
+    function iconOf(name: string | null): string | null {
+      return name ? (ITEM_BY_REF("ITEM", name)?.[0]?.icon ?? null) : null;
+    }
+
     function valueOf(tab: string, snap: StashSnapshot): number {
       let sum = 0;
       for (const [key, count] of Object.entries(snap.counts)) {
@@ -444,12 +735,23 @@ export default defineComponent({
       );
     });
 
+    const sessions = computed(() => store.data.value?.sessions ?? []);
+
+    /** The session reads still join, if any (as of the last clock tick). */
+    const openSession = computed(() => {
+      const s = sessions.value.at(-1);
+      if (!s || s.endedAt != null || now.value - s.lastAt >= idleMs())
+        return null;
+      return s;
+    });
+
     /** Stored tabs in stash-type order, with their latest value. */
     const tabList = computed(() =>
       histories.value.map(([tab, snaps]) => ({
         tab,
         label: tabLabel(tab),
         total: valueOf(tab, snaps[snaps.length - 1]),
+        inSession: !!openSession.value?.tabs[tab],
       })),
     );
 
@@ -457,41 +759,120 @@ export default defineComponent({
       tabList.value.reduce((a, entry) => a + entry.total, 0),
     );
 
-    /**
-     * Change across every tab snapshotted within the snapshot window of the most recent
-     * snapshot (any tab), each vs its own preceding snapshot. The rate is the sum of the
-     * per-tab rates, so tabs whose preceding snapshots are of different ages combine
-     * correctly.
-     */
-    const recent = computed(() => {
-      const windowMs =
-        (props.config.minSnapshotMinutes ?? DEFAULT_MIN_SNAPSHOT_MINUTES) *
-        60_000;
-      let newest = 0;
-      for (const [, snaps] of histories.value) {
-        newest = Math.max(newest, snaps[snaps.length - 1].at);
-      }
-      let net = 0;
-      let perHour: number | null = null;
-      const tabs: string[] = [];
-      for (const [tab, snaps] of histories.value) {
-        if (snaps.length < 2) continue;
-        const cur = snaps[snaps.length - 1];
-        const prev = snaps[snaps.length - 2];
-        if (newest - cur.at > windowMs) continue;
-        const change = valueOf(tab, cur) - valueOf(tab, prev);
-        net += change;
-        tabs.push(tabLabel(tab));
-        const hours = (cur.at - prev.at) / 3.6e6;
-        // too short an interval makes the rate meaningless
-        if (hours >= 1 / 60) perHour = (perHour ?? 0) + change / hours;
-      }
-      if (!tabs.length) return null;
+    /** Every item across the stored tabs at their latest snapshots, most valuable first. */
+    const allRows = computed(() => {
+      const rows = histories.value.flatMap(([tab, snaps]) => {
+        const latest = snaps[snaps.length - 1];
+        const approx = new Set(latest.approx);
+        return Object.entries(latest.counts).map(([key, count]) => {
+          const name = store.nameOf(tab, key);
+          const p = unitPrice(name);
+          return {
+            tab,
+            key,
+            name,
+            icon: iconOf(name),
+            count,
+            approx: approx.has(key),
+            div: p != null ? p * count : null,
+          };
+        });
+      });
+      return rows.sort(
+        (a, b) => (b.div ?? -1) - (a.div ?? -1) || b.count - a.count,
+      );
+    });
+
+    /** The session picked in the list, else the latest, with its value. */
+    const card = computed(() => {
+      const data = store.data.value;
+      const list = sessions.value;
+      if (!data || !list.length) return null;
+      const idx = Math.min(
+        selectedSession.value ?? list.length - 1,
+        list.length - 1,
+      );
+      const session = list[idx];
+      const summary = summarize(
+        data,
+        session,
+        now.value,
+        idleMs(),
+        store.nameOf,
+        unitPrice,
+      );
+      // tabs of the session before that this one hasn't read yet
+      const prev = list[idx - 1] as StashSession | undefined;
+      const notRead =
+        summary.open && prev
+          ? Object.keys(prev.tabs).filter((tab) => !session.tabs[tab])
+          : [];
       return {
-        net,
-        perHour,
-        title: t(":per_hour_title", [tabs.join(", ")]),
+        ...summary,
+        idx,
+        session,
+        notRead,
+        excludedTabs: new Set(session.excludedTabs),
       };
+    });
+
+    /** Every session, newest first, with its net (independent of the clock). */
+    const sessionList = computed(() => {
+      const data = store.data.value;
+      if (!data) return [];
+      return sessions.value
+        .map((s, idx) => ({
+          idx,
+          at: s.openedAt,
+          net: summarize(data, s, 0, idleMs(), store.nameOf, unitPrice).net,
+        }))
+        .reverse();
+    });
+
+    function endCard() {
+      const data = store.data.value;
+      const s = card.value?.session;
+      if (!data || !s || s.endedAt != null) return;
+      endSession(data, s, store.nameOf);
+      afterEnd(data);
+      store.save();
+    }
+
+    function setClock(tab: string) {
+      const s = card.value?.session;
+      if (!s) return;
+      s.clockTab = tab;
+      store.save();
+    }
+
+    function toggleTab(tab: string) {
+      const s = card.value?.session;
+      if (!s) return;
+      s.excludedTabs = toggled(s.excludedTabs, tab);
+      if (!s.excludedTabs.length) delete s.excludedTabs;
+      store.save();
+    }
+
+    function toggleRow(tab: string, key: string) {
+      const s = card.value?.session;
+      if (!s) return;
+      s.excluded = toggled(s.excluded, rowId(tab, key));
+      if (!s.excluded.length) delete s.excluded;
+      store.save();
+    }
+
+    // end a session once it has been idle long enough, and price ended sessions once
+    // prices arrive
+    watch(now, (t) => {
+      const data = store.data.value;
+      if (data && closeExpired(data, t, idleMs(), store.nameOf)) {
+        afterEnd(data);
+        store.save();
+      }
+    });
+    watch(pricesVersion, () => {
+      const data = store.data.value;
+      if (data && afterEnd(data)) store.save();
     });
 
     /** The tab picked in the sidebar (or last read), else the most recently read stored tab. */
@@ -552,7 +933,7 @@ export default defineComponent({
         return {
           key,
           name,
-          icon: name ? (ITEM_BY_REF("ITEM", name)?.[0]?.icon ?? null) : null,
+          icon: iconOf(name),
           count,
           approx: approx.has(key),
           countDelta,
@@ -589,13 +970,21 @@ export default defineComponent({
     }
 
     // Advance the clock only at the moment a visible "ago" label changes (each second
-    // while something is under a minute old, else at the next minute or hour), and only
-    // while the overlay is shown.
+    // while something is under a minute old, else at the next minute or hour) or the open
+    // session ends, and only while the overlay is shown.
     const shownTimes = computed(() => {
-      if (!view.value) return [];
-      const times = view.value.options.map((s) => s.at);
+      const times: number[] = [];
+      if (view.value) times.push(...view.value.options.map((s) => s.at));
       if (unchanged.value) times.push(unchanged.value.at);
+      for (const tb of card.value?.tabs ?? []) {
+        if (tb.stale && tb.since != null) times.push(tb.since);
+      }
       return times;
+    });
+    /** when the last session stops taking reads, if it still does */
+    const sessionExpiry = computed(() => {
+      const s = sessions.value.at(-1);
+      return s && s.endedAt == null ? s.lastAt + idleMs() : null;
     });
     let tickTimer: ReturnType<typeof setTimeout> | undefined;
     function scheduleTick() {
@@ -606,6 +995,8 @@ export default defineComponent({
       for (const at of shownTimes.value) {
         next = Math.min(next, nextLabelChange(at, t0));
       }
+      const expiry = sessionExpiry.value;
+      if (expiry != null) next = Math.min(next, Math.max(expiry, t0 + 1000));
       if (next === Infinity) return;
       tickTimer = setTimeout(() => {
         now.value = Date.now();
@@ -616,7 +1007,7 @@ export default defineComponent({
       if (active) now.value = Date.now();
       scheduleTick();
     });
-    watch(shownTimes, scheduleTick);
+    watch([shownTimes, sessionExpiry], scheduleTick);
     scheduleTick();
 
     /** Slots of the last read that kept their previous count, by reason. */
@@ -637,6 +1028,7 @@ export default defineComponent({
 
     function selectTab(tab: string) {
       selectedTab.value = tab;
+      showAll.value = false;
     }
 
     function pickSnapshot(tab: string, e: Event) {
@@ -667,7 +1059,9 @@ export default defineComponent({
       if (sec < 60) return t(":seconds_ago", [sec]);
       const min = Math.floor(sec / 60);
       if (min < 120) return t(":minutes_ago", [min]);
-      return t(":hours_ago", [Math.floor(min / 60)]);
+      const hours = Math.floor(min / 60);
+      if (hours < 48) return t(":hours_ago", [hours]);
+      return t(":days_ago", [Math.floor(hours / 24)]);
     }
 
     /** Human duration, e.g. "40 s", "45 min" or "2.5 h". */
@@ -685,18 +1079,31 @@ export default defineComponent({
       error,
       unchanged,
       lastRead,
+      mode,
+      modes: ["tabs", "sessions"] as const,
       view,
+      showAll,
+      allRows,
       grandTotal,
-      recent,
+      card,
+      sessionList,
+      selectedSession,
+      endCard,
+      setClock,
+      toggleTab,
+      toggleRow,
       missedSlots,
       pickSnapshot,
       tabList,
       selectTab,
       tabLabel,
+      iconOf,
       fmt,
       signClass,
       ago,
       span,
+      clockTime,
+      dateTime,
       optionLabel,
     };
   },
@@ -704,6 +1111,14 @@ export default defineComponent({
 
 function clockTime(at: number): string {
   return DateTime.fromMillis(at).toFormat("HH:mm:ss");
+}
+
+/** "14:02" today, else "Dec 18 14:02" */
+function dateTime(at: number): string {
+  const d = DateTime.fromMillis(at);
+  return d.hasSame(DateTime.now(), "day")
+    ? d.toFormat("HH:mm")
+    : d.toFormat("LLL d HH:mm");
 }
 
 /** When the "ago" label for `at` next changes (see `ago`), as an epoch time. */
@@ -715,13 +1130,11 @@ function nextLabelChange(at: number, t: number): number {
   return at + (Math.floor(age / 3_600_000) + 1) * 3_600_000;
 }
 
-function sameCounts(
-  a: Record<string, number>,
-  b: Record<string, number>,
-): boolean {
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((k) => b[k] === a[k]);
+function toggled(list: string[] | undefined, item: string): string[] {
+  const set = new Set(list);
+  if (set.has(item)) set.delete(item);
+  else set.add(item);
+  return [...set];
 }
 
 /** "socketables_soulcores" -> "Soulcores", "currency" -> "Currency" */

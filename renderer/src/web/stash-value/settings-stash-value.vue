@@ -25,20 +25,19 @@
     </div>
     <div class="flex flex-col gap-1">
       <div class="flex items-center gap-2">
-        <span>{{ t("stash_value.min_interval") }}</span>
+        <span>{{ t("stash_value.session_idle") }}</span>
         <input
           type="number"
-          min="0"
-          max="120"
-          step="0.5"
+          min="1"
+          max="240"
           class="w-20 rounded bg-gray-900 px-1"
           :value="
-            configWidget.minSnapshotMinutes ?? DEFAULT_MIN_SNAPSHOT_MINUTES
+            configWidget.sessionIdleMinutes ?? DEFAULT_SESSION_IDLE_MINUTES
           "
-          @change="setMinInterval"
+          @change="setSessionIdle"
         />
       </div>
-      <p class="pl-4 text-gray-500">{{ t("stash_value.min_interval_hint") }}</p>
+      <p class="pl-4 text-gray-500">{{ t("stash_value.session_idle_hint") }}</p>
     </div>
     <button class="btn self-start" @click="forget">
       {{
@@ -66,7 +65,7 @@ import type { StashValueWidget } from "@/web/overlay/interfaces";
 import HotkeysGeneric, { HotkeySchema } from "../settings/HotkeysGeneric.vue";
 import {
   DEFAULT_HISTORY_LIMIT,
-  DEFAULT_MIN_SNAPSHOT_MINUTES,
+  DEFAULT_SESSION_IDLE_MINUTES,
 } from "./WidgetStashValue.vue";
 import { STASH_TAB_TYPES } from "@ipc/stash-tab-types";
 import { useStashHistory } from "./history";
@@ -95,10 +94,10 @@ function setLimit(tab: string, e: Event) {
   };
 }
 
-function setMinInterval(e: Event) {
-  const n = Number((e.target as HTMLInputElement).value);
+function setSessionIdle(e: Event) {
+  const n = Math.round(Number((e.target as HTMLInputElement).value));
   if (!Number.isFinite(n)) return;
-  props.configWidget.minSnapshotMinutes = Math.min(120, Math.max(0, n));
+  props.configWidget.sessionIdleMinutes = Math.min(240, Math.max(1, n));
 }
 
 // History lives outside the config, so forgetting acts at once (not on Save): ask twice.
