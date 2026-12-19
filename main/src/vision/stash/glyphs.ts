@@ -86,8 +86,9 @@ export function extractGlyphs(
   // sit in a wider gap between digits, on their baseline.
   // The count is drawn at the top of the cell, and item art below it can reach further
   // left than the first digit. So the topmost outlined glyph near the left edge sets the
-  // text line, the first digit is the leftmost glyph on that line (not the topmost: 6 and 8
-  // rise above 1-4), and glyphs wholly above or below the line are passed over.
+  // text line, the first digit is the leftmost glyph whose top is on that line (not the
+  // topmost: 6 and 8 rise above 1-4; art below can reach up into the line, as under the
+  // "18" of an Orb of Annulment), and glyphs wholly above or below the line are passed over.
   const run: Box[] = [];
   let point = -1; // number of digits before the decimal point
   const near = boxes.filter(
@@ -97,7 +98,7 @@ export function extractGlyphs(
     (t, b) => (t && t.y <= b.y ? t : b),
     undefined,
   );
-  const start = top && near.find((b) => b.y < top.y + top.h);
+  const start = top && near.find((b) => b.y <= top.y + 3 * big);
   // nothing digit-shaped near the left edge: no count drawn
   if (!start || !digitShaped(start, big)) return [];
   run.push(start);
