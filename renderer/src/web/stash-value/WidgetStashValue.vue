@@ -1,5 +1,10 @@
 <template>
-  <Widget :config="config" move-handles="tl" :inline-edit="false">
+  <Widget
+    :config="config"
+    move-handles="tl"
+    :inline-edit="false"
+    :removable="false"
+  >
     <div
       class="widget-default-style flex flex-col gap-1 p-2"
       style="width: 48rem"
@@ -408,6 +413,10 @@ import {
 } from "vue";
 import { DateTime } from "luxon";
 import Widget from "@/web/overlay/Widget.vue";
+import {
+  DEFAULT_SESSION_IDLE_MINUTES,
+  stashValueInstance,
+} from "./widget-config";
 import { MainProcess } from "@/web/background/IPC";
 import { usePoeninja, displayRounding } from "@/web/background/Prices";
 import { CLIENT_STRINGS, ITEM_BY_REF } from "@/assets/data";
@@ -438,7 +447,6 @@ import {
 /** How long a read stays usable for naming slots by price-checking them. */
 const LABEL_WINDOW_MS = 10 * 60 * 1000;
 export const DEFAULT_HISTORY_LIMIT = 20;
-export const DEFAULT_SESSION_IDLE_MINUTES = 10;
 
 interface Row {
   key: string;
@@ -458,7 +466,10 @@ interface Row {
 export default defineComponent({
   widget: {
     type: "stash-value",
-    instances: "multi",
+    // one widget: every copy would handle every read, and copies sharing a hotkey make
+    // EE2 drop it (see keepOneStashValueWidget)
+    instances: "single",
+    initInstance: stashValueInstance,
     trNameKey: "stash_value.name",
   } satisfies WidgetSpec,
   components: { Widget },
@@ -477,13 +488,6 @@ export default defineComponent({
       usePoeninja();
     const store = useStashHistory();
 
-    if (props.config.wmFlags[0] === "uninitialized") {
-      // Centre-top: clear of the stash panel (left) so the widget never ends up in the
-      // screenshot that is being read.
-      props.config.anchor = { pos: "tc", x: 50, y: 12 };
-      props.config.readKey = null;
-      wm.show(props.config.wmId);
-    }
     // Stays open (alongside other widgets) until closed with ×, but is only drawn while the
     // overlay is active: clicking back into the game makes it vanish with the overlay, and
     // opening the overlay brings it back. Nothing is shown or hidden on focus changes, so

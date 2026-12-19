@@ -8,6 +8,7 @@ import type { ItemCheckWidget } from "./item-check/widget";
 import type { ItemSearchWidget } from "./item-search/widget";
 import { registry as widgetRegistry } from "./overlay/widget-registry.js";
 import { LibraryWidget } from "./library/widget";
+import { keepOneStashValueWidget } from "./stash-value/widget-config";
 
 const _config = shallowRef<Config | null>(null);
 let _lastSavedConfig: Config | null = null;
@@ -713,6 +714,9 @@ function upgradeConfig(_config: Config): Config {
   }
 
   /* eslint-enable */
+
+  // fork: not a numbered migration, so upstream's configVersion stays free
+  config.widgets = keepOneStashValueWidget(config.widgets as widget.Widget[]);
 
   return config as unknown as Config;
 }
