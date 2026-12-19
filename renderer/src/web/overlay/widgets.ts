@@ -61,6 +61,7 @@ export interface PriceCheckWidget extends Widget {
   savedAugments: {
     [key: string]: Array<string | null>;
   };
+  showItemCheck: boolean;
 }
 
 /** Stash data from versions that kept it in the config (now in stash-history.json). */
