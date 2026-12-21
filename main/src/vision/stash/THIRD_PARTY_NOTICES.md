@@ -51,3 +51,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## OpenCV
+
+The reader uses OpenCV 4.7.0 compiled to WebAssembly (`main/vendor/opencv`, shipped with
+the app in `resources/opencv`), licensed under the Apache License 2.0. The license text is
+in `main/vendor/opencv/LICENSE.txt` and travels with the files. https://opencv.org

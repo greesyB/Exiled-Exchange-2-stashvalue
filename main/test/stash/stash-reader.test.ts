@@ -5,8 +5,7 @@
 //   npm run test:stash -- --update rewrite the expectations from the current reader
 //   npm run test:stash -- runes    only samples whose path contains "runes"
 //
-// Needs the cv-ocr files (docs/ocr-guide.md). They are looked up in EE2_CV_OCR_DIR,
-// else in the installed app's data folder.
+// Uses the bundled OpenCV in main/vendor/opencv, or the folder in EE2_CV_OCR_DIR if set.
 import fs from "node:fs";
 import path from "node:path";
 import jpeg from "jpeg-js";
@@ -18,6 +17,7 @@ import type { StashReadResult } from "../../../ipc/types";
 // run.mjs bundles this file to dist/test/
 const HERE = path.join(__dirname, "../../test/stash");
 const SAMPLES = path.join(HERE, "samples");
+const VENDOR_CV = path.join(HERE, "../../vendor/opencv");
 const EXPECTED = path.join(HERE, "expected");
 
 /** number: exact count, "~N": approximate (thousands) count, "unreadable": frame seen,
@@ -91,16 +91,12 @@ async function main() {
   const update = args.includes("--update");
   const filters = args.filter((a) => !a.startsWith("--"));
 
-  const binDir =
-    process.env.EE2_CV_OCR_DIR ??
-    path.join(process.env.APPDATA ?? "", "exiled-exchange-2/apt-data/cv-ocr");
-  if (!fs.existsSync(path.join(binDir, "opencv.js"))) {
-    console.error(
-      `opencv.js not found in ${binDir}: install the cv-ocr files or set EE2_CV_OCR_DIR`,
-    );
+  const cvDir = process.env.EE2_CV_OCR_DIR || VENDOR_CV;
+  if (!fs.existsSync(path.join(cvDir, "opencv.js"))) {
+    console.error(`opencv.js not found in ${cvDir}`);
     process.exit(2);
   }
-  await Bindings.init(binDir);
+  await Bindings.initCv([cvDir]);
   const reader = StashReader.create();
   const readFixed = reader.readFixed.bind(reader);
 

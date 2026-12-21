@@ -8,6 +8,15 @@ import path from "path";
 
 export class OcrWorker {
   private binDir = path.join(app.getPath("userData"), "apt-data/cv-ocr");
+  // opencv.js ships with the app (main/vendor/opencv, packaged as a resource);
+  // apt-data/cv-ocr is the fallback for builds without it.
+  private cvDirs = [
+    app.isPackaged
+      ? path.join(process.resourcesPath, "opencv")
+      : path.join(__dirname, "../vendor/opencv"),
+    this.binDir,
+  ];
+
   private api: Comlink.Remote<WorkerAPI>;
   private lang = "";
 
@@ -19,7 +28,7 @@ export class OcrWorker {
   static async create() {
     const worker = new OcrWorker();
     try {
-      await worker.api.init(worker.binDir);
+      await worker.api.init(worker.binDir, worker.cvDirs);
     } catch {}
     return worker;
   }

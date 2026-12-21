@@ -8,8 +8,8 @@ npm run test:stash -- runes        # only samples whose path contains "runes"
 npm run test:stash -- --update     # rewrite expectations from the current reader
 ```
 
-It needs the cv-ocr files (see `docs/ocr-guide.md`). They are taken from the installed
-app's data folder, or from `EE2_CV_OCR_DIR` if set. Exit code: 0 pass, 1 a sample
+It uses the bundled OpenCV in `main/vendor/opencv`, or the folder in `EE2_CV_OCR_DIR` if
+set. Exit code: 0 pass, 1 a sample
 failed, 2 setup problem.
 
 ## What each sample checks

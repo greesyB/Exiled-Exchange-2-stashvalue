@@ -1,4 +1,5 @@
 import fs from "fs/promises";
+import { existsSync } from "fs";
 import type { ImageData } from "./utils";
 
 let tessModule: any;
@@ -11,20 +12,38 @@ const langMap = new Map([
   // ['cmn-Hant', 'chi_tra'],
 ]);
 
-export async function init(binDir: string) {
+function checkPlatform() {
   if (process.platform !== "win32") {
     // so far only tested on Windows with BGRA images
     throw new Error("Unsupported platform");
   }
+}
 
+export async function init(binDir: string) {
+  await initCv([binDir]);
+  await initTesseract(binDir);
+}
+
+// Loads opencv.js from the first of `dirs` that has it. The app passes its bundled
+// copy first, then apt-data/cv-ocr.
+export async function initCv(dirs: string[]) {
+  checkPlatform();
+  if (cv) return;
+  const dir = dirs.find((d) => existsSync(d + "/opencv.js"));
+  if (!dir) {
+    throw new Error("opencv.js not found in: " + dirs.join(", "));
+  }
+  const cvPromise = (await import("file://" + dir + "/opencv.js")).default;
+  cv = await cvPromise;
+}
+
+export async function initTesseract(binDir: string) {
+  checkPlatform();
   const tessInstantiate = (
     await import("file://" + binDir + "/tesseract-core-simd.js")
   ).default;
   tessModule = await tessInstantiate();
   tessApi = new tessModule.TessBaseAPI();
-
-  const cvPromise = (await import("file://" + binDir + "/opencv.js")).default;
-  cv = await cvPromise;
 }
 
 export async function changeLanguage(lang: string, binDir: string) {

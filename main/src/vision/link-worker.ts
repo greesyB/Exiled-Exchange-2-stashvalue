@@ -11,8 +11,12 @@ let _stashReader: StashReader | undefined;
 let _changeLangPromise = Promise.resolve();
 
 const WorkerBody = {
-  async init(binDir: string) {
-    await Bindings.init(binDir);
+  // OpenCV comes from the first of `cvDirs` that has it (the app's bundled copy, then
+  // binDir). Tesseract and the Heist gem finder are optional: they need the cv-ocr
+  // files in binDir, and the stash reader works without them.
+  async init(binDir: string, cvDirs: string[] = [binDir]) {
+    await Bindings.initCv(cvDirs);
+    await Bindings.initTesseract(binDir);
     _heistGems = await HeistGemFinder.create(binDir);
   },
   async changeLanguage(lang: string, binDir: string) {
@@ -27,7 +31,7 @@ const WorkerBody = {
   async readStashTab(screenshot: ImageData) {
     if (!Bindings.cv) {
       throw new Error(
-        "OpenCV is not loaded: install the cv-ocr files (see docs/ocr-guide.md).",
+        "OpenCV is not loaded: the app's opencv files are missing or failed to load.",
       );
     }
     _stashReader ??= StashReader.create();

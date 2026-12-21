@@ -78,10 +78,9 @@ function median(v: number[]): number {
 }
 
 async function main() {
-  const binDir =
-    process.env.EE2_CV_OCR_DIR ??
-    path.join(process.env.APPDATA ?? "", "exiled-exchange-2/apt-data/cv-ocr");
-  await Bindings.init(binDir);
+  await Bindings.initCv([
+    process.env.EE2_CV_OCR_DIR || path.join(HERE, "../../vendor/opencv"),
+  ]);
 
   const only = process.argv[2]?.split(",");
   const perSet = new Map<string, Seen[]>();

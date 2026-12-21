@@ -24,16 +24,8 @@ Requirements:
 
 - Windows only.
 - 2560x1440 or 1920x1080 game window with the default UI scale.
-- The OCR files (see below). The stash reader doesn't work without them.
 
-#### OCR files (one-time setup)
-
-1. Download [cv-ocr.zip](https://github.com/SnosMe/awakened-poe-trade/releases/download/v3.20.10007/cv-ocr.zip) (about 6 MB, from Awakened PoE Trade).
-2. Open the config folder: right-click the Exiled Exchange 2 tray icon and choose **Open config folder**, or go to `%APPDATA%\exiled-exchange-2\apt-data`.
-3. Extract the `cv-ocr` folder from the zip into it, so you have `apt-data\cv-ocr\`.
-4. Restart Exiled Exchange 2.
-
-These are the same files upstream's OCR features use. If you've already set those up, there's nothing to do.
+No extra downloads: the stash reader uses OpenCV, which ships with the app ([main/vendor/opencv](./main/vendor/opencv/README.md), Apache-2.0). Upstream's Heist gem OCR still needs the `cv-ocr` files from its [OCR guide](./docs/ocr-guide.md).
 
 Snapshot history is stored in `%APPDATA%\exiled-exchange-2\apt-data\stash-history.json`, next to `config.json`.
 
