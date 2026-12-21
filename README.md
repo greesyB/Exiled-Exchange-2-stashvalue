@@ -20,6 +20,10 @@ Values fixed-layout stash tabs with a hotkey, without the trade API or a stash A
 - **Keeps snapshots.** Each read is saved per tab type, so you can compare against earlier reads and see net worth across all tabs. You can set how many snapshots to keep for each tab type.
 - **Groups reads into sessions.** Every read joins the open session until you end it or reach an idle timeout. A session adds up revenue, cost, net and divines per hour across the tabs you read. Past sessions list their item changes, and you can leave rows or whole tabs out of the totals.
 
+| Currency tab read                                                                                                                         | Sessions                                                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| <img src="./.github/images/stash-value-tabs.webp" alt="Stash Value widget pricing a Currency tab next to the in-game stash" height="320"> | <img src="./.github/images/stash-value-sessions.webp" alt="Stash Value Sessions view listing item changes per tab" height="320"> |
+
 Requirements:
 
 - Windows only.
