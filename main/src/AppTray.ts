@@ -1,6 +1,7 @@
 import path from "path";
 import { app, Tray, Menu, shell, nativeImage, dialog } from "electron";
 import type { ServerEvents } from "./server";
+import { openStashBackups } from "./host-files/StashHistoryStore";
 
 export class AppTray {
   public overlayKey = "Shift + Space";
@@ -29,6 +30,8 @@ export class AppTray {
     server.onEventAnyClient("CLIENT->MAIN::user-action", ({ action }) => {
       if (action === "quit") {
         app.quit();
+      } else if (action === "open-stash-backups") {
+        openStashBackups();
       }
     });
   }

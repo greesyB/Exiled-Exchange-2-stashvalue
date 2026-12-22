@@ -26,8 +26,20 @@
         </div>
       </div>
 
+      <div v-if="loadProblem" class="rounded bg-red-900 px-2 py-1">
+        {{ t(`:history_${loadProblem}`) }}
+      </div>
+      <div v-if="saveFailed" class="rounded bg-red-900 px-2 py-1">
+        {{ t(":save_failed") }}
+      </div>
+      <div v-if="restoredFrom != null" class="text-orange-400">
+        {{ t(":history_restored", [dateTime(restoredFrom)]) }}
+      </div>
+      <div v-if="backupFailed" class="text-orange-400">
+        {{ t(":backup_failed") }}
+      </div>
       <div v-if="error" class="rounded bg-red-900 px-2 py-1">{{ error }}</div>
-      <div v-else-if="!tabList.length" class="text-gray-400">
+      <div v-else-if="!tabList.length && !loadProblem" class="text-gray-400">
         {{ lastRead && !lastRead.tab ? t(":no_tab") : t(":hint") }}
       </div>
 
@@ -514,7 +526,18 @@ export default defineComponent({
       );
     }
 
-    store.load().then((data) => {
+    let prepared = false;
+    /** The history, brought up to date the first time it loads; null if it can't be loaded. */
+    async function loadHistory(): Promise<StashHistoryData | null> {
+      const data = await store.load();
+      if (data && !prepared) {
+        prepared = true;
+        prepareHistory(data);
+      }
+      return data;
+    }
+
+    function prepareHistory(data: StashHistoryData) {
       migrateLegacy(data);
       const hasHistory = Object.values(data.history).some((s) => s.length);
       if (!data.sessions.length && hasHistory) {
@@ -524,7 +547,8 @@ export default defineComponent({
       } else if (closeExpired(data, Date.now(), idleMs(), store.nameOf)) {
         store.save();
       }
-    });
+    }
+    loadHistory();
     // ended sessions freeze their prices, so have them ready
     queuePricesFetch();
     // apply lowered snapshot limits once settings are saved (the config is replaced then)
@@ -597,12 +621,14 @@ export default defineComponent({
     const readHandler = MainProcess.onEvent(
       "MAIN->CLIENT::stash-read",
       async (e) => {
-        const data = await store.load();
+        const data = await loadHistory();
         now.value = Date.now();
         error.value = e.error;
-        lastRead.value = e.result ? { ...e.result, at: Date.now() } : null;
+        // without the history a read can't be recorded: the widget says why
+        lastRead.value =
+          data && e.result ? { ...e.result, at: Date.now() } : null;
         unchanged.value = null;
-        if (e.result?.tab) {
+        if (data && e.result?.tab) {
           const tab = e.result.tab;
           selectedTab.value = tab;
           showAll.value = false;
@@ -1084,6 +1110,10 @@ export default defineComponent({
     return {
       t,
       error,
+      loadProblem: store.loadProblem,
+      restoredFrom: store.restoredFrom,
+      saveFailed: store.saveFailed,
+      backupFailed: store.backupFailed,
       unchanged,
       lastRead,
       mode,

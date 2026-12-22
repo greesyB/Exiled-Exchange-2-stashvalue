@@ -39,15 +39,27 @@
       </div>
       <p class="pl-4 text-gray-500">{{ t("stash_value.session_idle_hint") }}</p>
     </div>
-    <button class="btn self-start" @click="forget">
-      {{
-        t(
-          confirmingForget
-            ? "stash_value.forget_confirm"
-            : "stash_value.forget",
-        )
-      }}
-    </button>
+    <div class="flex flex-wrap gap-2">
+      <button class="btn" @click="forget">
+        {{
+          t(
+            confirmingForget
+              ? "stash_value.forget_confirm"
+              : "stash_value.forget",
+          )
+        }}
+      </button>
+      <button class="btn" @click="openBackups">
+        {{ t("stash_value.open_backups") }}
+      </button>
+    </div>
+    <p v-if="loadProblem" class="text-red-400">
+      {{ t(`stash_value.history_${loadProblem}`) }}
+    </p>
+    <p v-else-if="saveFailed" class="text-red-400">
+      {{ t("stash_value.save_failed") }}
+    </p>
+    <p class="text-gray-500">{{ t("stash_value.backups_hint") }}</p>
   </div>
 </template>
 
@@ -66,10 +78,12 @@ import HotkeysGeneric, { HotkeySchema } from "../settings/HotkeysGeneric.vue";
 import { DEFAULT_HISTORY_LIMIT } from "./WidgetStashValue.vue";
 import { DEFAULT_SESSION_IDLE_MINUTES } from "./widget-config";
 import { STASH_TAB_TYPES } from "@ipc/stash-tab-types";
+import { MainProcess } from "@/web/background/IPC";
 import { useStashHistory } from "./history";
 
 const props = defineProps(configProp<StashValueWidget>());
 const { t } = useI18n();
+const { loadProblem, saveFailed, forget: forgetHistory } = useStashHistory();
 
 const hotkeys = computed<HotkeySchema[]>(() => [
   {
@@ -98,6 +112,13 @@ function setSessionIdle(e: Event) {
   props.configWidget.sessionIdleMinutes = Math.min(240, Math.max(1, n));
 }
 
+function openBackups() {
+  MainProcess.sendEvent({
+    name: "CLIENT->MAIN::user-action",
+    payload: { action: "open-stash-backups" },
+  });
+}
+
 // History lives outside the config, so forgetting acts at once (not on Save): ask twice.
 const confirmingForget = shallowRef(false);
 function forget() {
@@ -106,10 +127,6 @@ function forget() {
     return;
   }
   confirmingForget.value = false;
-  useStashHistory()
-    .load()
-    .then(() => {
-      useStashHistory().forget();
-    });
+  forgetHistory();
 }
 </script>

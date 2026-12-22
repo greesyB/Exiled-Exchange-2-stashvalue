@@ -2,8 +2,9 @@
 // config.json) rather than in the config: the config is copied, compared and broadcast on
 // every save, and the settings window writes back a copy taken when it opened, which would
 // drop snapshots taken meanwhile.
-import { ref } from "vue";
+import { readonly, ref, shallowRef } from "vue";
 import { createGlobalState } from "@vueuse/core";
+import { STASH_HISTORY_VERSION } from "@ipc/stash-history-version";
 import { slotName } from "./slot-names";
 
 export interface StashSnapshot {
@@ -65,7 +66,7 @@ export interface StashSession {
 }
 
 export interface StashHistoryData {
-  version: 3;
+  version: number;
   /** tab -> slot key -> item name, as the reader's layout knows it */
   names: Record<string, Record<string, string>>;
   /** tab -> slot key -> item name, from version 2; moved to the snapshots at the tab's next read */
@@ -78,30 +79,57 @@ export interface StashHistoryData {
 
 const SAVE_DELAY_MS = 500;
 
+/** Why the host couldn't load the history (see main's stash-history-file.ts). */
+export type HistoryProblem = "unreadable" | "damaged" | "newer";
+
 export const useStashHistory = createGlobalState(() => {
   const data = ref<StashHistoryData | null>(null);
-  let loading: Promise<StashHistoryData> | null = null;
+  /** set while the history can't be loaded; nothing is recorded or saved until it is */
+  const loadProblem = shallowRef<HistoryProblem | null>(null);
+  /** the file was damaged, and replaced by the backup made at this time */
+  const restoredFrom = shallowRef<number | null>(null);
+  /** the latest save failed: changes since the last good one are only in memory */
+  const saveFailed = shallowRef(false);
+  const backupFailed = shallowRef(false);
+  let loading: Promise<StashHistoryData | null> | null = null;
+  /** ask for a backup with the next save, until one succeeds */
+  let backupReason: string | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingSave: Promise<boolean> | null = null;
   let resolvePending: ((ok: boolean) => void) | null = null;
 
-  function load(): Promise<StashHistoryData> {
-    loading ??= fetch("/stash-history")
-      .then((r) =>
-        r.ok ? (r.json() as Promise<Partial<StashHistoryData> | null>) : null,
-      )
-      .catch(() => null)
-      .then((stored) => {
-        data.value = {
-          version: 3,
-          names: stored?.names ?? {},
-          ...(stored?.learned ? { learned: stored.learned } : {}),
-          history: stored?.history ?? {},
-          sessions: stored?.sessions ?? [],
-        };
-        return data.value;
-      });
+  /**
+   * The history, loaded once. Null if it can't be loaded: that must never be taken for empty
+   * history, which the next save would write over the real one. The next call tries again.
+   */
+  function load(): Promise<StashHistoryData | null> {
+    loading ??= fetchHistory().then((problem) => {
+      loadProblem.value = problem;
+      if (problem) loading = null;
+      return data.value;
+    });
     return loading;
+  }
+
+  async function fetchHistory(): Promise<HistoryProblem | null> {
+    try {
+      const r = await fetch("/stash-history");
+      const body = await r.json();
+      if (!r.ok) return (body?.problem as HistoryProblem) ?? "unreadable";
+      const stored = body as Partial<StashHistoryData> | null;
+      const restored = r.headers.get("x-restored-from");
+      if (restored) restoredFrom.value = Date.parse(restored);
+      data.value = {
+        version: STASH_HISTORY_VERSION,
+        names: stored?.names ?? {},
+        ...(stored?.learned ? { learned: stored.learned } : {}),
+        history: stored?.history ?? {},
+        sessions: stored?.sessions ?? [],
+      };
+      return null;
+    } catch {
+      return "unreadable";
+    }
   }
 
   /** Schedule a write; resolves true once the host has stored it. */
@@ -116,13 +144,27 @@ export const useStashHistory = createGlobalState(() => {
       pendingSave = null;
       resolvePending = null;
       if (!data.value) return resolve(false);
+      const backup = backupReason;
       fetch("/stash-history", {
         method: "PUT",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(backup ? { "x-backup": backup } : {}),
+        },
         body: JSON.stringify(data.value),
       })
-        .then((r) => resolve(r.ok))
-        .catch(() => resolve(false));
+        .then((r) => {
+          if (r.ok) {
+            backupFailed.value = r.headers.has("x-backup-failed");
+            if (backup) backupReason = null;
+          }
+          return r.ok;
+        })
+        .catch(() => false)
+        .then((ok) => {
+          saveFailed.value = !ok;
+          resolve(ok);
+        });
     }, SAVE_DELAY_MS);
     return promise;
   }
@@ -155,12 +197,27 @@ export const useStashHistory = createGlobalState(() => {
     save();
   }
 
-  function forget() {
-    if (!data.value) return;
+  /** Clear the history. The host backs up the file first; if it can't, the file is kept. */
+  async function forget() {
+    if (!(await load())) return;
+    // the backup is a copy of the file, so it must be up to date
+    if (!(await save()) || !data.value) return;
     data.value.history = {};
     data.value.sessions = [];
-    save();
+    backupReason = "before-forget";
+    await save();
   }
 
-  return { data, load, save, nameOf, trim, forget };
+  return {
+    data,
+    loadProblem: readonly(loadProblem),
+    restoredFrom: readonly(restoredFrom),
+    saveFailed: readonly(saveFailed),
+    backupFailed: readonly(backupFailed),
+    load,
+    save,
+    nameOf,
+    trim,
+    forget,
+  };
 });
