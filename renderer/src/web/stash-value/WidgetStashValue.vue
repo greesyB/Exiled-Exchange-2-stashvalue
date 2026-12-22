@@ -418,6 +418,12 @@ import {
   stashValueInstance,
 } from "./widget-config";
 import { MainProcess } from "@/web/background/IPC";
+import {
+  compareSnapshots,
+  keptNames,
+  nameItem,
+  updateLayoutNames,
+} from "./slot-names";
 import { usePoeninja, displayRounding } from "@/web/background/Prices";
 import { CLIENT_STRINGS, ITEM_BY_REF } from "@/assets/data";
 import { useI18nNs } from "@/web/i18n";
@@ -558,6 +564,7 @@ export default defineComponent({
         );
       }
       for (const [tab, learned] of Object.entries(cfg.slotNames ?? {})) {
+        data.learned ??= {};
         data.learned[tab] = { ...learned, ...data.learned[tab] };
       }
       // drop the config copy only once the history file has it
@@ -616,7 +623,8 @@ export default defineComponent({
       },
     );
 
-    // Price-checking an item while its stash tab is open names the slot under the cursor.
+    // Price-checking an item while its stash tab is open names it, if it is in a slot that
+    // can hold any item. The layout names every other slot, and nothing overrides that.
     const itemHandler = MainProcess.onEvent("MAIN->CLIENT::item-text", (e) => {
       const read = lastRead.value;
       const data = store.data.value;
@@ -634,7 +642,7 @@ export default defineComponent({
           py >= s.y + 4 * k &&
           py < s.y + 78 * k,
       );
-      if (!slot) return;
+      if (!slot || slot.name) return;
       // The tab read last may no longer be open: an item checked on another tab lands over
       // one of its slots all the same. Only learn the name of a stack whose size matches
       // the count read in that slot.
@@ -644,10 +652,7 @@ export default defineComponent({
         ? stack >= slot.count && stack < slot.count + 100
         : stack === slot.count;
       if (!fits) return;
-      const learned = (data.learned[read.tab] ??= {});
-      if (learned[slot.key] === name) return;
-      learned[slot.key] = name;
-      store.save();
+      if (nameItem(data, read.tab, slot.key, name)) store.save();
     });
 
     onUnmounted(() => {
@@ -662,14 +667,16 @@ export default defineComponent({
      */
     function mergeRead(data: StashHistoryData, read: StashReadResult): boolean {
       const tab = read.tab!;
+      updateLayoutNames(data, tab, read.slots);
       const latest = data.history[tab]?.at(-1);
-      const merged: Record<string, number> = { ...latest?.counts };
+      const merged: Record<string, number> = {};
       const approx = new Set(latest?.approx);
-      const names = (data.names[tab] ??= {});
       for (const s of read.slots) {
-        if (s.name && names[s.key] !== s.name) names[s.key] = s.name;
         // unreadable slots (covered or unrecognised digits) keep their previous count
-        if (s.count === null) continue;
+        if (s.count === null) {
+          merged[s.key] = latest?.counts[s.key] ?? 0;
+          continue;
+        }
         merged[s.key] = s.count;
         if (s.approx) approx.add(s.key);
         else approx.delete(s.key);
@@ -683,6 +690,7 @@ export default defineComponent({
         tab,
         counts,
         [...approx],
+        keptNames(latest, counts, data.names[tab]),
         Date.now(),
         idleMs(),
         store.nameOf,
@@ -725,7 +733,7 @@ export default defineComponent({
     function valueOf(tab: string, snap: StashSnapshot): number {
       let sum = 0;
       for (const [key, count] of Object.entries(snap.counts)) {
-        const p = unitPrice(store.nameOf(tab, key));
+        const p = unitPrice(store.nameOf(tab, key, snap));
         if (p != null) sum += p * count;
       }
       return sum;
@@ -769,7 +777,7 @@ export default defineComponent({
         const latest = snaps[snaps.length - 1];
         const approx = new Set(latest.approx);
         return Object.entries(latest.counts).map(([key, count]) => {
-          const name = store.nameOf(tab, key);
+          const name = store.nameOf(tab, key, latest);
           const p = unitPrice(name);
           return {
             tab,
@@ -925,14 +933,9 @@ export default defineComponent({
       const prev = idx > 0 ? snapshots[idx - 1] : null;
       const approx = new Set(cur.approx);
 
-      const keys = new Set([
-        ...Object.keys(cur.counts),
-        ...Object.keys(prev?.counts ?? {}),
-      ]);
-      const rows: Row[] = [...keys].map((key) => {
-        const name = store.nameOf(tab, key);
-        const count = cur.counts[key] ?? 0;
-        const countDelta = prev ? count - (prev.counts[key] ?? 0) : 0;
+      const changes = compareSnapshots(tab, prev, cur, store.nameOf);
+      const rows: Row[] = changes.map(({ key, name, count, n }) => {
+        const countDelta = prev ? n : 0;
         const p = unitPrice(name);
         return {
           key,

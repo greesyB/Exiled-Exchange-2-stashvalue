@@ -7,8 +7,8 @@ import type {
   StashSession,
   StashSnapshot,
 } from "./history";
+import { compareSnapshots, setNames, type NameOf } from "./slot-names";
 
-export type NameOf = (tab: string, key: string) => string | null;
 export type PriceOf = (name: string | null) => number | null;
 
 export interface SessionRow {
@@ -100,13 +100,8 @@ export function endSession(
 ) {
   const rows: Record<string, Record<string, FrozenRow>> = {};
   for (const [tab, part] of Object.entries(s.tabs)) {
-    const changes = diffTab(data, tab, part);
-    if (!changes) continue;
-    for (const [key, row] of Object.entries(changes)) {
-      const name = nameOf(tab, key);
-      if (name) row.name = name;
-    }
-    rows[tab] = changes;
+    const changes = diffTab(data, tab, part, nameOf);
+    if (changes) rows[tab] = changes;
   }
   s.rows = rows;
   s.endedAt = s.lastAt;
@@ -150,6 +145,8 @@ export function recordRead(
   tab: string,
   counts: Record<string, number>,
   approx: string[],
+  /** items in slots that can hold any item */
+  names: Record<string, string>,
   now: number,
   idleMs: number,
   nameOf: NameOf,
@@ -182,10 +179,12 @@ export function recordRead(
     latest.counts = counts;
     delete latest.seen;
     setApprox(latest, approx);
+    setNames(latest, names);
     part.to = now;
   } else {
     const snap: StashSnapshot = { at: now, counts };
     setApprox(snap, approx);
+    setNames(snap, names);
     history.push(snap);
     part.to = now;
   }
@@ -261,7 +260,7 @@ export function summarize(
       ? {}
       : ended
         ? (s.rows?.[tab] ?? null)
-        : diffTab(data, tab, part);
+        : diffTab(data, tab, part, nameOf);
     const tabExcluded = excludedTabs.has(tab);
     let net = 0;
     for (const [key, r] of Object.entries(changes ?? {})) {
@@ -321,22 +320,21 @@ function diffTab(
   data: StashHistoryData,
   tab: string,
   part: SessionTab,
+  nameOf: NameOf,
 ): Record<string, FrozenRow> | null {
   if (part.from == null) return null;
   const snaps = data.history[tab] ?? [];
   const from = snaps.find((s) => s.at === part.from);
   const to = snaps.find((s) => s.at === part.to);
   if (!from || !to) return null;
-  const approx = new Set([...(from.approx ?? []), ...(to.approx ?? [])]);
   const rows: Record<string, FrozenRow> = {};
-  const keys = new Set([
-    ...Object.keys(from.counts),
-    ...Object.keys(to.counts),
-  ]);
-  for (const key of keys) {
-    const n = (to.counts[key] ?? 0) - (from.counts[key] ?? 0);
-    if (!n) continue;
-    rows[key] = approx.has(key) ? { n, a: true } : { n };
+  for (const c of compareSnapshots(tab, from, to, nameOf)) {
+    if (!c.n) continue;
+    rows[c.key] = {
+      n: c.n,
+      ...(c.approx ? { a: true as const } : {}),
+      ...(c.name ? { name: c.name } : {}),
+    };
   }
   return rows;
 }

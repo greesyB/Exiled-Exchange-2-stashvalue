@@ -4,6 +4,7 @@
 // drop snapshots taken meanwhile.
 import { ref } from "vue";
 import { createGlobalState } from "@vueuse/core";
+import { slotName } from "./slot-names";
 
 export interface StashSnapshot {
   at: number;
@@ -11,6 +12,8 @@ export interface StashSnapshot {
   counts: Record<string, number>;
   /** slot keys whose count was shown abbreviated ("19K"), so is a lower bound */
   approx?: string[];
+  /** slot key -> item, for slots that can hold any item: known from price-checking it */
+  names?: Record<string, string>;
   /** last time a read found these same counts (later than `at`) */
   seen?: number;
 }
@@ -62,11 +65,11 @@ export interface StashSession {
 }
 
 export interface StashHistoryData {
-  version: 2;
+  version: 3;
   /** tab -> slot key -> item name, as the reader's layout knows it */
   names: Record<string, Record<string, string>>;
-  /** tab -> slot key -> item name learned by price-checking it (wins over `names`) */
-  learned: Record<string, Record<string, string>>;
+  /** tab -> slot key -> item name, from version 2; moved to the snapshots at the tab's next read */
+  learned?: Record<string, Record<string, string>>;
   /** tab -> snapshots, oldest first; the last one is the tab's current state */
   history: Record<string, StashSnapshot[]>;
   /** oldest first; the last one may still be open */
@@ -90,9 +93,9 @@ export const useStashHistory = createGlobalState(() => {
       .catch(() => null)
       .then((stored) => {
         data.value = {
-          version: 2,
+          version: 3,
           names: stored?.names ?? {},
-          learned: stored?.learned ?? {},
+          ...(stored?.learned ? { learned: stored.learned } : {}),
           history: stored?.history ?? {},
           sessions: stored?.sessions ?? [],
         };
@@ -124,10 +127,13 @@ export const useStashHistory = createGlobalState(() => {
     return promise;
   }
 
-  /** Item name for a slot: learned by price-checking, else from the layout. */
-  function nameOf(tab: string, key: string): string | null {
-    const d = data.value;
-    return d?.learned[tab]?.[key] ?? d?.names[tab]?.[key] ?? null;
+  /** Item name for a slot: from the layout, else from the given snapshot. */
+  function nameOf(
+    tab: string,
+    key: string,
+    snap?: StashSnapshot | null,
+  ): string | null {
+    return data.value ? slotName(data.value, tab, key, snap) : null;
   }
 
   /**
