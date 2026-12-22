@@ -116,9 +116,25 @@ export function endSession(
   s.endedAt = s.lastAt;
 }
 
+/** A snapshot's value in divines, null if nothing in it has a price. */
+export function snapshotValue(
+  tab: string,
+  snap: StashSnapshot,
+  nameOf: NameOf,
+  priceOf: PriceOf,
+): number | null {
+  let sum: number | null = null;
+  for (const [key, count] of Object.entries(snap.counts)) {
+    const price = priceOf(nameOf(tab, key, snap));
+    if (price != null) sum = (sum ?? 0) + price * count;
+  }
+  return sum;
+}
+
 /**
- * Note the current prices of the items the open session changed. An item without a price now
- * keeps the one noted before. Returns true if there is anything to save.
+ * Note the current prices of the items the open session changed, and what every stored tab is
+ * worth. An item without a price now keeps the one noted before. Returns true if there is
+ * anything to save.
  */
 export function priceOpenSession(
   data: StashHistoryData,
@@ -139,9 +155,17 @@ export function priceOpenSession(
       if (price != null) prices[name] = price;
     }
   }
-  if (!Object.keys(prices).length) return false;
-  s.prices = prices;
-  return true;
+  const worth: Record<string, number> = {};
+  for (const [tab, snaps] of Object.entries(data.history)) {
+    const latest = snaps.at(-1);
+    const value = latest && snapshotValue(tab, latest, nameOf, priceOf);
+    if (value != null) worth[tab] = Math.round(value * 1e4) / 1e4;
+  }
+  const priced = Object.keys(prices).length > 0;
+  const valued = Object.keys(worth).length > 0;
+  if (priced) s.prices = prices;
+  if (valued) s.worth = worth;
+  return priced || valued;
 }
 
 /**
@@ -273,6 +297,11 @@ export function buildSessions(
     data.sessions.push(s);
     if (now - s.lastAt >= idleMs) endSession(data, s, nameOf);
   }
+}
+
+/** The net worth noted with a session, null if none was. */
+export function sessionWorth(s: StashSession): number | null {
+  return s.worth ? Object.values(s.worth).reduce((a, v) => a + v, 0) : null;
 }
 
 /** Value a session: its change, timed from its clock tab's baseline to its last read. */

@@ -5,6 +5,7 @@ import {
   priceOpenSession,
   priceSessions,
   recordRead,
+  sessionWorth,
   type PriceOf,
 } from "@/web/stash-value/sessions";
 
@@ -91,5 +92,45 @@ describe("session prices", () => {
     expect(s.fill({ Chaos: 99, Exalted: 12 })).toBe(true);
     expect(s.prices()).toEqual({ Chaos: 1, Exalted: 12 });
     expect(s.fill({ Chaos: 50, Exalted: 50 })).toBe(false);
+  });
+});
+
+describe("session net worth", () => {
+  it("covers every stored tab, read in the session or not", () => {
+    const s = setup();
+    s.data.history.ritual = [
+      { at: 0, counts: { a: 100 } },
+      { at: 1, counts: { a: 4 } },
+    ];
+    s.read(20 * MIN, { a: 5, b: 1 });
+    expect(s.note(20 * MIN, { Chaos: 1, Exalted: 10 })).toBe(true);
+    expect(s.session().worth).toEqual({ currency: 15, ritual: 4 });
+    expect(sessionWorth(s.session())).toBe(19);
+  });
+
+  it("is noted even when the read changed nothing", () => {
+    const s = setup();
+    s.read(20 * MIN, { a: 1, b: 1 });
+    expect(s.note(20 * MIN, { Chaos: 1, Exalted: 10 })).toBe(true);
+    expect(sessionWorth(s.session())).toBe(11);
+  });
+
+  it("stays that of the last read once the session is over", () => {
+    const s = setup();
+    s.read(20 * MIN, { a: 5, b: 1 });
+    s.note(20 * MIN, { Chaos: 1, Exalted: 10 });
+    s.read(120 * MIN, { a: 50, b: 1 });
+    s.note(120 * MIN, { Chaos: 2, Exalted: 10 });
+    expect(s.data.sessions.map(sessionWorth)).toEqual([15, 110]);
+  });
+
+  it("is missing or left as it was without prices, never zero", () => {
+    const s = setup();
+    s.read(20 * MIN, { a: 5, b: 1 });
+    expect(s.note(20 * MIN, {})).toBe(false);
+    expect(sessionWorth(s.session())).toBeNull();
+    s.note(21 * MIN, { Chaos: 1 });
+    s.note(22 * MIN, {});
+    expect(sessionWorth(s.session())).toBe(5);
   });
 });

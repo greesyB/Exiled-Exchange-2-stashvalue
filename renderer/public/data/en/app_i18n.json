@@ -316,6 +316,7 @@
     "session": "Session",
     "session_open": "open",
     "end_session": "End session",
+    "session_worth_title": "Net worth across all tabs as of this session's last read, at that time's prices. Tabs not read in the session count as they were last read.",
     "revenue": "Revenue",
     "cost": "Cost",
     "net": "Net",

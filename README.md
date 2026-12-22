@@ -19,7 +19,7 @@ Values fixed-layout stash tabs with a hotkey, without the trade API or a stash A
 - **Names unknown slots.** Price-check the item in an unnamed slot while the tab is open, and the widget learns its name.
 - **Keeps snapshots.** Each read is saved per tab type, so you can compare against earlier reads and see net worth across all tabs. You can set how many snapshots to keep for each tab type.
 - **Separate for each league.** Snapshots, sessions and net worth belong to the league selected in the price check settings. Switch league and you see that league's history.
-- **Groups reads into sessions.** Every read joins the open session until you end it or reach an idle timeout. A session adds up revenue, cost, net and divines per hour across the tabs you read. Past sessions list their item changes, and you can leave rows or whole tabs out of the totals.
+- **Groups reads into sessions.** Every read joins the open session until you end it or reach an idle timeout. A session adds up revenue, cost, net and divines per hour across the tabs you read. Past sessions show your net worth at the time and list their item changes, and you can leave rows or whole tabs out of the totals.
 
 | Currency tab read                                                                                                                         | Sessions                                                                                                                         |
 | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |

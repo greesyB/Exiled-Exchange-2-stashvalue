@@ -59,6 +59,11 @@ export interface StashSession {
    * closed much later (the app was closed, or another league selected), at other prices.
    */
   prices?: Record<string, number>;
+  /**
+   * tab -> value in divines of every stored tab, read in the session or not, as of its last
+   * read. Adds up to the net worth at the time. Missing if no prices were loaded.
+   */
+  worth?: Record<string, number>;
   /** set once the session has ended (equal to `lastAt`) */
   endedAt?: number;
   /** tab -> slot key -> change, frozen when the session ends, so trimming snapshots can't alter it */

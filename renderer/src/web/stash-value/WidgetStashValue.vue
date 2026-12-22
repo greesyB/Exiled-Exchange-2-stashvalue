@@ -168,7 +168,7 @@
           <button
             v-for="item in sessionList"
             :key="item.idx"
-            class="flex items-baseline gap-1 rounded px-1.5 py-0.5 text-left"
+            class="flex shrink-0 flex-wrap items-baseline gap-x-1 rounded px-1.5 py-0.5 text-left"
             :class="
               item.idx === card.idx
                 ? 'bg-gray-700'
@@ -181,6 +181,12 @@
               class="ml-auto whitespace-nowrap text-xs"
               :class="signClass(item.net)"
               >{{ fmt(item.net, true) }}</span
+            >
+            <span
+              v-if="item.worth != null"
+              class="w-full truncate text-xs text-gray-500"
+              :title="t(':session_worth_title')"
+              >{{ t(":net_worth") }} {{ fmt(item.worth) }}</span
             >
           </button>
         </div>
@@ -464,6 +470,8 @@ import {
   priceOpenSession,
   priceSessions,
   recordRead,
+  sessionWorth,
+  snapshotValue,
   rowId,
   summarize,
 } from "./sessions";
@@ -807,12 +815,7 @@ export default defineComponent({
     }
 
     function valueOf(tab: string, snap: StashSnapshot): number {
-      let sum = 0;
-      for (const [key, count] of Object.entries(snap.counts)) {
-        const p = unitPrice(store.nameOf(tab, key, snap));
-        if (p != null) sum += p * count;
-      }
-      return sum;
+      return snapshotValue(tab, snap, store.nameOf, unitPrice) ?? 0;
     }
 
     /** tab -> its snapshots, oldest first; only tabs with at least one */
@@ -913,6 +916,7 @@ export default defineComponent({
           idx,
           at: s.openedAt,
           net: summarize(data, s, 0, idleMs(), store.nameOf, unitPrice).net,
+          worth: sessionWorth(s),
         }))
         .reverse();
     });
