@@ -92,7 +92,10 @@ export function closeExpired(
   return true;
 }
 
-/** End a session, keeping a copy of its changes that no longer depends on the snapshots. */
+/**
+ * End a session, keeping a copy of its changes that no longer depends on the snapshots, at the
+ * prices noted while it was open.
+ */
 export function endSession(
   data: StashHistoryData,
   s: StashSession,
@@ -101,15 +104,49 @@ export function endSession(
   const rows: Record<string, Record<string, FrozenRow>> = {};
   for (const [tab, part] of Object.entries(s.tabs)) {
     const changes = diffTab(data, tab, part, nameOf);
-    if (changes) rows[tab] = changes;
+    if (!changes) continue;
+    rows[tab] = changes;
+    for (const row of Object.values(changes)) {
+      const price = row.name != null ? s.prices?.[row.name] : undefined;
+      if (price != null) row.price = price;
+    }
   }
+  delete s.prices;
   s.rows = rows;
   s.endedAt = s.lastAt;
 }
 
 /**
- * Fill in the prices of ended sessions that have none yet (they ended before prices were
- * loaded, or were built from older history). Returns true if any changed.
+ * Note the current prices of the items the open session changed. An item without a price now
+ * keeps the one noted before. Returns true if there is anything to save.
+ */
+export function priceOpenSession(
+  data: StashHistoryData,
+  now: number,
+  idleMs: number,
+  nameOf: NameOf,
+  priceOf: PriceOf,
+): boolean {
+  const s = openSession(data, now, idleMs);
+  if (!s) return false;
+  const prices: Record<string, number> = {};
+  for (const [tab, part] of Object.entries(s.tabs)) {
+    for (const { name } of Object.values(
+      diffTab(data, tab, part, nameOf) ?? {},
+    )) {
+      if (name == null) continue;
+      const price = priceOf(name) ?? s.prices?.[name];
+      if (price != null) prices[name] = price;
+    }
+  }
+  if (!Object.keys(prices).length) return false;
+  s.prices = prices;
+  return true;
+}
+
+/**
+ * Fill in the prices that ended sessions are still missing (none were loaded while they were
+ * open, or they were built from older history). Returns true if any changed.
  */
 export function priceSessions(
   data: StashHistoryData,
@@ -124,6 +161,7 @@ export function priceSessions(
         const name = row.name ?? nameOf(tab, key);
         if (!name) continue;
         row.name = name;
+        if (row.price != null) continue;
         const price = priceOf(name);
         if (price != null) row.price = price;
       }

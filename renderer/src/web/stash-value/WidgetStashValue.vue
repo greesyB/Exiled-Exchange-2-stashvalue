@@ -13,6 +13,9 @@
         <span class="font-bold">{{ t(":name") }}</span>
         <span class="text-gray-400">{{ t(":net_worth") }}</span>
         <span>{{ fmt(grandTotal) }}</span>
+        <span class="truncate text-gray-500" :title="t(':league_title')">{{
+          league
+        }}</span>
         <div class="ml-auto flex gap-px rounded bg-gray-800 p-px">
           <button
             v-for="m in modes"
@@ -26,8 +29,8 @@
         </div>
       </div>
 
-      <div v-if="loadProblem" class="rounded bg-red-900 px-2 py-1">
-        {{ t(`:history_${loadProblem}`) }}
+      <div v-if="problem" class="rounded bg-red-900 px-2 py-1">
+        {{ t(`:history_${problem}`) }}
       </div>
       <div v-if="saveFailed" class="rounded bg-red-900 px-2 py-1">
         {{ t(":save_failed") }}
@@ -39,7 +42,7 @@
         {{ t(":backup_failed") }}
       </div>
       <div v-if="error" class="rounded bg-red-900 px-2 py-1">{{ error }}</div>
-      <div v-else-if="!tabList.length && !loadProblem" class="text-gray-400">
+      <div v-else-if="!tabList.length && !problem" class="text-gray-400">
         {{ lastRead && !lastRead.tab ? t(":no_tab") : t(":hint") }}
       </div>
 
@@ -423,6 +426,7 @@ import {
   shallowRef,
   watch,
 } from "vue";
+import { until } from "@vueuse/core";
 import { DateTime } from "luxon";
 import Widget from "@/web/overlay/Widget.vue";
 import {
@@ -436,6 +440,7 @@ import {
   nameItem,
   updateLayoutNames,
 } from "./slot-names";
+import { useLeagues } from "@/web/background/Leagues";
 import { usePoeninja, displayRounding } from "@/web/background/Prices";
 import { CLIENT_STRINGS, ITEM_BY_REF } from "@/assets/data";
 import { useI18nNs } from "@/web/i18n";
@@ -456,6 +461,7 @@ import {
   buildSessions,
   closeExpired,
   endSession,
+  priceOpenSession,
   priceSessions,
   recordRead,
   rowId,
@@ -464,6 +470,8 @@ import {
 
 /** How long a read stays usable for naming slots by price-checking them. */
 const LABEL_WINDOW_MS = 10 * 60 * 1000;
+/** How long a read waits for the league list, which only loads when the app starts. */
+const LEAGUES_WAIT_MS = 5000;
 export const DEFAULT_HISTORY_LIMIT = 20;
 
 interface Row {
@@ -502,9 +510,15 @@ export default defineComponent({
     // with a fresh copy, so a reference kept from setup goes stale.
     const wm = inject<WidgetManager>("wm")!;
     const { t } = useI18nNs("stash_value");
-    const { findPriceByQuery, autoCurrency, queuePricesFetch, pricesVersion } =
-      usePoeninja();
+    const {
+      findPriceByQuery,
+      autoCurrency,
+      queuePricesFetch,
+      pricesVersion,
+      pricesLeague,
+    } = usePoeninja();
     const store = useStashHistory();
+    const { isLoading: leaguesLoading } = useLeagues();
 
     // Stays open (alongside other widgets) until closed with ×, but is only drawn while the
     // overlay is active: clicking back into the game makes it vanish with the overlay, and
@@ -526,13 +540,18 @@ export default defineComponent({
       );
     }
 
-    let prepared = false;
-    /** The history, brought up to date the first time it loads; null if it can't be loaded. */
+    const preparedLeagues = new Set<string>();
+    /**
+     * The selected league's history, brought up to date the first time it is used; null if it
+     * can't be loaded.
+     */
     async function loadHistory(): Promise<StashHistoryData | null> {
       const data = await store.load();
-      if (data && !prepared) {
-        prepared = true;
+      const league = store.league.value;
+      if (data && league && !preparedLeagues.has(league)) {
+        preparedLeagues.add(league);
         prepareHistory(data);
+        trimAll();
       }
       return data;
     }
@@ -549,18 +568,31 @@ export default defineComponent({
       }
     }
     loadHistory();
-    // ended sessions freeze their prices, so have them ready
+    const resetView = () => {
+      // what is on screen belongs to the league before
+      lastRead.value = null;
+      error.value = null;
+      unchanged.value = null;
+      selectedTab.value = null;
+      showAll.value = false;
+      selectedSession.value = null;
+      viewIdx.value = {};
+      now.value = Date.now();
+      loadHistory();
+    };
+    // sync: a read that was waiting for the league list must not be cleared after it's in
+    watch(store.league, resetView, { flush: "sync" });
+    // sessions keep the prices of their reads, so have them ready
     queuePricesFetch();
     // apply lowered snapshot limits once settings are saved (the config is replaced then)
-    watch(
-      () => props.config.historyLimit,
-      (limits) => {
-        for (const [tab, limit] of Object.entries(limits ?? {})) {
-          store.trim(tab, limit);
-        }
-      },
-      { immediate: true },
-    );
+    watch(() => props.config.historyLimit, trimAll);
+    function trimAll() {
+      for (const [tab, limit] of Object.entries(
+        props.config.historyLimit ?? {},
+      )) {
+        store.trim(tab, limit);
+      }
+    }
 
     /** Move snapshots kept in the config by earlier versions into the history file. */
     function migrateLegacy(data: StashHistoryData) {
@@ -621,6 +653,9 @@ export default defineComponent({
     const readHandler = MainProcess.onEvent(
       "MAIN->CLIENT::stash-read",
       async (e) => {
+        // a league that has ended is replaced once the league list is in: don't record for
+        // it. If the list doesn't come, the selected league is still the best guess.
+        await until(leaguesLoading).toBe(false, { timeout: LEAGUES_WAIT_MS });
         const data = await loadHistory();
         now.value = Date.now();
         error.value = e.error;
@@ -678,7 +713,10 @@ export default defineComponent({
         ? stack >= slot.count && stack < slot.count + 100
         : stack === slot.count;
       if (!fits) return;
-      if (nameItem(data, read.tab, slot.key, name)) store.save();
+      if (nameItem(data, read.tab, slot.key, name)) {
+        updatePrices(data);
+        store.save();
+      }
     });
 
     onUnmounted(() => {
@@ -721,16 +759,28 @@ export default defineComponent({
         idleMs(),
         store.nameOf,
       );
-      afterEnd(data);
+      updatePrices(data);
       store.trim(tab, props.config.historyLimit[tab] ?? DEFAULT_HISTORY_LIMIT);
       store.save();
       return changed;
     }
 
-    /** Freeze the prices of ended sessions, once prices are loaded. */
-    function afterEnd(data: StashHistoryData): boolean {
-      if (!pricesVersion.value) return false;
-      return priceSessions(data, store.nameOf, unitPrice);
+    /**
+     * Once this league's prices are loaded: note them for the open session, and fill in what
+     * ended ones are missing. Returns true if there is anything to save.
+     */
+    function updatePrices(data: StashHistoryData): boolean {
+      if (!pricesLeague.value || pricesLeague.value !== store.league.value) {
+        return false;
+      }
+      const open = priceOpenSession(
+        data,
+        Date.now(),
+        idleMs(),
+        store.nameOf,
+        unitPrice,
+      );
+      return priceSessions(data, store.nameOf, unitPrice) || open;
     }
 
     // findPriceByQuery scans the whole price database text, so remember unit prices until
@@ -872,7 +922,7 @@ export default defineComponent({
       const s = card.value?.session;
       if (!data || !s || s.endedAt != null) return;
       endSession(data, s, store.nameOf);
-      afterEnd(data);
+      updatePrices(data);
       store.save();
     }
 
@@ -899,18 +949,18 @@ export default defineComponent({
       store.save();
     }
 
-    // end a session once it has been idle long enough, and price ended sessions once
-    // prices arrive
+    // end a session once it has been idle long enough, and update prices when new ones
+    // arrive: a read may have used old ones, and only then asked for a download
     watch(now, (t) => {
       const data = store.data.value;
       if (data && closeExpired(data, t, idleMs(), store.nameOf)) {
-        afterEnd(data);
+        updatePrices(data);
         store.save();
       }
     });
     watch(pricesVersion, () => {
       const data = store.data.value;
-      if (data && afterEnd(data)) store.save();
+      if (data && updatePrices(data)) store.save();
     });
 
     /** The tab picked in the sidebar (or last read), else the most recently read stored tab. */
@@ -1110,7 +1160,8 @@ export default defineComponent({
     return {
       t,
       error,
-      loadProblem: store.loadProblem,
+      league: store.league,
+      problem: store.problem,
       restoredFrom: store.restoredFrom,
       saveFailed: store.saveFailed,
       backupFailed: store.backupFailed,

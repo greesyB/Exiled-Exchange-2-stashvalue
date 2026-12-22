@@ -209,11 +209,21 @@ function inspect(contents: string): number | "damaged" | "newer" {
   if (typeof version !== "number") return "damaged";
   // checked before the rest, which a later version may have changed
   if (version > STASH_HISTORY_VERSION) return "newer";
-  const valid =
-    isRecord(data.history) &&
-    Object.values(data.history).every(Array.isArray) &&
-    (data.sessions === undefined || Array.isArray(data.sessions));
-  return valid ? version : "damaged";
+  // up to version 3 there was one history for all leagues
+  const histories =
+    version < 4
+      ? [data]
+      : isRecord(data.leagues) && Object.values(data.leagues);
+  return histories && histories.every(isHistory) ? version : "damaged";
+}
+
+function isHistory(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    isRecord(v.history) &&
+    Object.values(v.history).every(Array.isArray) &&
+    (v.sessions === undefined || Array.isArray(v.sessions))
+  );
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

@@ -31,6 +31,8 @@ has no stash API, so screen reading is the next best option for fixed layouts.
   in `renderer/public/data/en/app_i18n.json` under `stash_value`.
 - `ipc/`: types shared by both. `stash-tab-types.ts` must list exactly the layouts in
   `layouts.json`. Raise `stash-history-version.ts` when the history format changes.
+- History is kept per league (`AppConfig().leagueId`). Prices are only for `pricesLeague`; never
+  store a value priced with another league's prices.
 - `main/test/stash/`: screenshot regression suite, history tests and the `probe` diagnostic
   tool. Its README covers samples, calibration and digit templates.
 

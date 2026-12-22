@@ -40,12 +40,13 @@
       <p class="pl-4 text-gray-500">{{ t("stash_value.session_idle_hint") }}</p>
     </div>
     <div class="flex flex-wrap gap-2">
-      <button class="btn" @click="forget">
+      <button v-if="league" class="btn" @click="forget">
         {{
           t(
             confirmingForget
               ? "stash_value.forget_confirm"
               : "stash_value.forget",
+            [league],
           )
         }}
       </button>
@@ -53,8 +54,8 @@
         {{ t("stash_value.open_backups") }}
       </button>
     </div>
-    <p v-if="loadProblem" class="text-red-400">
-      {{ t(`stash_value.history_${loadProblem}`) }}
+    <p v-if="problem" class="text-red-400">
+      {{ t(`stash_value.history_${problem}`) }}
     </p>
     <p v-else-if="saveFailed" class="text-red-400">
       {{ t("stash_value.save_failed") }}
@@ -83,7 +84,12 @@ import { useStashHistory } from "./history";
 
 const props = defineProps(configProp<StashValueWidget>());
 const { t } = useI18n();
-const { loadProblem, saveFailed, forget: forgetHistory } = useStashHistory();
+const {
+  league,
+  problem,
+  saveFailed,
+  forget: forgetHistory,
+} = useStashHistory();
 
 const hotkeys = computed<HotkeySchema[]>(() => [
   {

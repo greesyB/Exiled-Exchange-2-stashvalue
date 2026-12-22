@@ -2,9 +2,10 @@
 // config.json) rather than in the config: the config is copied, compared and broadcast on
 // every save, and the settings window writes back a copy taken when it opened, which would
 // drop snapshots taken meanwhile.
-import { readonly, ref, shallowRef } from "vue";
+import { computed, readonly, ref, shallowRef } from "vue";
 import { createGlobalState } from "@vueuse/core";
 import { STASH_HISTORY_VERSION } from "@ipc/stash-history-version";
+import { AppConfig } from "@/web/Config";
 import { slotName } from "./slot-names";
 
 export interface StashSnapshot {
@@ -53,6 +54,11 @@ export interface StashSession {
   openedAt: number;
   /** time of the latest read */
   lastAt: number;
+  /**
+   * item name -> unit price in divines, kept up to date while the session is open. It may be
+   * closed much later (the app was closed, or another league selected), at other prices.
+   */
+  prices?: Record<string, number>;
   /** set once the session has ended (equal to `lastAt`) */
   endedAt?: number;
   /** tab -> slot key -> change, frozen when the session ends, so trimming snapshots can't alter it */
@@ -65,9 +71,12 @@ export interface StashSession {
   excludedTabs?: string[];
 }
 
+/** Everything kept for one league. Leagues have separate stashes and prices. */
 export interface StashHistoryData {
-  version: number;
-  /** tab -> slot key -> item name, as the reader's layout knows it */
+  /**
+   * tab -> slot key -> item name, as the reader's layout knows it. Kept per league because a
+   * new league can bring new tab layouts, which must not rename the slots of an old one.
+   */
   names: Record<string, Record<string, string>>;
   /** tab -> slot key -> item name, from version 2; moved to the snapshots at the tab's next read */
   learned?: Record<string, Record<string, string>>;
@@ -77,13 +86,34 @@ export interface StashHistoryData {
   sessions: StashSession[];
 }
 
+/** The history file. Up to version 3 it was a single StashHistoryData, league unknown. */
+interface StashHistoryFile {
+  version: number;
+  /** league id, as in EE2's league setting -> its history */
+  leagues: Record<string, StashHistoryData>;
+}
+
 const SAVE_DELAY_MS = 500;
 
-/** Why the host couldn't load the history (see main's stash-history-file.ts). */
-export type HistoryProblem = "unreadable" | "damaged" | "newer";
+/**
+ * Why the history can't be used. no_league: none is selected yet. The rest come from the host
+ * (see main's stash-history-file.ts).
+ */
+export type HistoryProblem = "unreadable" | "damaged" | "newer" | "no_league";
 
 export const useStashHistory = createGlobalState(() => {
-  const data = ref<StashHistoryData | null>(null);
+  const file = ref<StashHistoryFile | null>(null);
+  /** the league selected in EE2's settings, which reads are recorded for */
+  const league = computed(() => AppConfig().leagueId || null);
+  // Once the league list loads, EE2 replaces a league that has ended. History from before
+  // leagues were stored belongs to the one selected until then.
+  const leagueAtStart = league.value;
+  /** the selected league's history; null until loaded */
+  const data = computed(() =>
+    file.value && league.value
+      ? (file.value.leagues[league.value] ?? null)
+      : null,
+  );
   /** set while the history can't be loaded; nothing is recorded or saved until it is */
   const loadProblem = shallowRef<HistoryProblem | null>(null);
   /** the file was damaged, and replaced by the backup made at this time */
@@ -91,7 +121,7 @@ export const useStashHistory = createGlobalState(() => {
   /** the latest save failed: changes since the last good one are only in memory */
   const saveFailed = shallowRef(false);
   const backupFailed = shallowRef(false);
-  let loading: Promise<StashHistoryData | null> | null = null;
+  let loading: Promise<void> | null = null;
   /** ask for a backup with the next save, until one succeeds */
   let backupReason: string | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -99,16 +129,30 @@ export const useStashHistory = createGlobalState(() => {
   let resolvePending: ((ok: boolean) => void) | null = null;
 
   /**
-   * The history, loaded once. Null if it can't be loaded: that must never be taken for empty
-   * history, which the next save would write over the real one. The next call tries again.
+   * The selected league's history; the file is loaded once. Null if it can't be loaded: that
+   * must never be taken for empty history, which the next save would write over the real one.
+   * The next call tries again.
    */
-  function load(): Promise<StashHistoryData | null> {
+  async function load(): Promise<StashHistoryData | null> {
     loading ??= fetchHistory().then((problem) => {
       loadProblem.value = problem;
       if (problem) loading = null;
-      return data.value;
     });
-    return loading;
+    await loading;
+    if (!file.value || !league.value) return null;
+    file.value.leagues[league.value] ??= leagueHistory(null);
+    return data.value;
+  }
+
+  function leagueHistory(
+    stored: Partial<StashHistoryData> | null,
+  ): StashHistoryData {
+    return {
+      names: stored?.names ?? {},
+      ...(stored?.learned ? { learned: stored.learned } : {}),
+      history: stored?.history ?? {},
+      sessions: stored?.sessions ?? [],
+    };
   }
 
   async function fetchHistory(): Promise<HistoryProblem | null> {
@@ -116,16 +160,23 @@ export const useStashHistory = createGlobalState(() => {
       const r = await fetch("/stash-history");
       const body = await r.json();
       if (!r.ok) return (body?.problem as HistoryProblem) ?? "unreadable";
-      const stored = body as Partial<StashHistoryData> | null;
+      const stored = body as
+        | Partial<StashHistoryFile>
+        | (Partial<StashHistoryData> & { leagues?: undefined })
+        | null;
       const restored = r.headers.get("x-restored-from");
       if (restored) restoredFrom.value = Date.parse(restored);
-      data.value = {
-        version: STASH_HISTORY_VERSION,
-        names: stored?.names ?? {},
-        ...(stored?.learned ? { learned: stored.learned } : {}),
-        history: stored?.history ?? {},
-        sessions: stored?.sessions ?? [],
-      };
+      const leagues: StashHistoryFile["leagues"] = {};
+      if (stored?.leagues) {
+        for (const [id, history] of Object.entries(stored.leagues)) {
+          leagues[id] = leagueHistory(history);
+        }
+      } else if (stored) {
+        const id = leagueAtStart ?? league.value;
+        if (!id) return "no_league"; // nowhere to put it yet
+        leagues[id] = leagueHistory(stored as Partial<StashHistoryData>);
+      }
+      file.value = { version: STASH_HISTORY_VERSION, leagues };
       return null;
     } catch {
       return "unreadable";
@@ -143,7 +194,7 @@ export const useStashHistory = createGlobalState(() => {
       const resolve = resolvePending!;
       pendingSave = null;
       resolvePending = null;
-      if (!data.value) return resolve(false);
+      if (!file.value) return resolve(false);
       const backup = backupReason;
       fetch("/stash-history", {
         method: "PUT",
@@ -151,7 +202,7 @@ export const useStashHistory = createGlobalState(() => {
           "content-type": "application/json",
           ...(backup ? { "x-backup": backup } : {}),
         },
-        body: JSON.stringify(data.value),
+        body: JSON.stringify(file.value),
       })
         .then((r) => {
           if (r.ok) {
@@ -197,20 +248,25 @@ export const useStashHistory = createGlobalState(() => {
     save();
   }
 
-  /** Clear the history. The host backs up the file first; if it can't, the file is kept. */
+  /** Clear the selected league's history. The host backs up the file first; if it can't, the file is kept. */
   async function forget() {
-    if (!(await load())) return;
+    const forgotten = await load();
+    if (!forgotten) return;
     // the backup is a copy of the file, so it must be up to date
-    if (!(await save()) || !data.value) return;
-    data.value.history = {};
-    data.value.sessions = [];
+    if (!(await save())) return;
+    forgotten.history = {};
+    forgotten.sessions = [];
     backupReason = "before-forget";
     await save();
   }
 
   return {
     data,
-    loadProblem: readonly(loadProblem),
+    league,
+    /** why nothing can be recorded, if so */
+    problem: computed<HistoryProblem | null>(
+      () => loadProblem.value ?? (league.value ? null : "no_league"),
+    ),
     restoredFrom: readonly(restoredFrom),
     saveFailed: readonly(saveFailed),
     backupFailed: readonly(backupFailed),

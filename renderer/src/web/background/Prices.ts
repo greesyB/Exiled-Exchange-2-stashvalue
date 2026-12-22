@@ -150,6 +150,8 @@ export const usePoeninja = createGlobalState(() => {
   const isLoading = shallowRef(false);
   /** bumped whenever a new price database is loaded, so callers can memoise lookups */
   const pricesVersion = shallowRef(0);
+  /** league the loaded prices are for; null while there are none (e.g. after switching) */
+  const pricesLeague = shallowRef<string | null>(null);
   let PRICES_DB: PriceDatabase = [];
   let lastUpdateTime = 0;
   let downloadController: AbortController | undefined;
@@ -209,6 +211,7 @@ export const usePoeninja = createGlobalState(() => {
       const ninjaXchg = parseXchg(jsonBlob);
 
       PRICES_DB = splitJsonBlob(jsonBlob, ninjaSchema);
+      pricesLeague.value = league.id;
       pricesVersion.value++;
 
       // TODO: update to search for requested currency instead of divine
@@ -443,6 +446,8 @@ export const usePoeninja = createGlobalState(() => {
   watch(leagues.selectedId, () => {
     xchgRate.value = undefined;
     PRICES_DB = [];
+    pricesLeague.value = null;
+    pricesVersion.value++;
     load(true);
   });
 
@@ -461,6 +466,7 @@ export const usePoeninja = createGlobalState(() => {
     autoCurrency,
     queuePricesFetch,
     pricesVersion: readonly(pricesVersion),
+    pricesLeague: readonly(pricesLeague),
     cachedCurrencyByQuery,
     initialLoading: () => isLoading.value && !PRICES_DB.length,
     availableCoreCurrencies: readonly(availableCoreCurrencies),

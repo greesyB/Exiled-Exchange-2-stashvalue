@@ -18,7 +18,6 @@ const IDLE = 60_000;
 /** "a" is a fixed slot (Orb); "f" and "g" can hold any item. */
 function history(...snaps: StashSnapshot[]): StashHistoryData {
   return {
-    version: 3,
     names: { cur: { a: "Orb" } },
     history: { cur: snaps },
     sessions: [],
