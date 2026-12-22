@@ -596,7 +596,13 @@
       "413,547": "Victorious Fate",
       "457,412": "Simulacrum",
       "664,412": "Kulemak's Invitation",
-      "126,117": "Breachstone"
+      "126,117": "Breachstone",
+      "49,211": "Breachlord Sac",
+      "300,211": "Origin Cradle",
+      "550,49": "Shattered Triskelion",
+      "550,211": "The Triskelion Reforged",
+      "93,416": "Head of the King",
+      "547,412": "Raven's Reflection"
     },
     "origin": [68, 302],
     "sizes": [
