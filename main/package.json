@@ -12,6 +12,8 @@
     "check-types": "tsc --noemit",
     "test:stash": "node test/stash/run.mjs",
     "test:history": "node test/stash/run.mjs --entry stash-history.test.ts",
+    "test:worker": "node test/stash/run.mjs --entry worker.test.ts --electron",
+    "probe": "node test/stash/run.mjs --entry probe.ts",
     "learn:small-digits": "node test/stash/run.mjs --entry learn-small-digits.ts",
     "format": "prettier . --write "
   },
@@ -30,6 +32,7 @@
   "devDependencies": {
     "@types/ini": "^4.1.0",
     "@types/node": "22.x.x",
+    "@types/pngjs": "^6.0.5",
     "@types/ws": "^8.5.3",
     "@wokwi/bmp-ts": "^3.0.0",
     "comlink": "^4.3.1",
@@ -42,6 +45,7 @@
     "ini": "^6.0.0",
     "jpeg-js": "^0.4.4",
     "patch-package": "^8.0.1",
+    "pngjs": "^7.0.0",
     "prettier": "3.4.2",
     "typescript": "5.9.x",
     "ws": "^8.16.0"

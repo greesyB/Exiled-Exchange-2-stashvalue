@@ -43,6 +43,32 @@ by eye while their layouts were built. `augment.jpg` is an empty tab.
 raised), `expedition_decimal` and everything under `1920x1080/` were checked by hand
 against the screenshots.
 
+## The built worker
+
+The suite calls the reader directly. `test:worker` starts the built worker the way the app
+does, reads two samples through it, and checks that a missing OpenCV is reported.
+
+```
+npm run test:worker                    # dist/vision.js, after npm run build
+npm run test:worker -- --packaged      # the app in dist/win-unpacked, after electron-builder
+```
+
+It fails if the worker was built from other sources than the current ones.
+
+## Diagnosing one screenshot
+
+```
+npm run probe -- <image>               # the tab and every slot that isn't empty
+npm run probe -- <image> --audit       # layout slots and screen cells that don't match up
+npm run probe                          # every mode
+```
+
+`--icons` and `--names` compare cells with a folder of item icons. The icons are the game's
+art, so they aren't in the repo.
+
+To calibrate a new or rebuilt layout, run `--calibrate` on one or more 2560x1440 screenshots
+of the tab, then `npm run probe -- --apply-calibration`, then Prettier on `layouts.json`.
+
 ## Digit templates below 1440 px
 
 Below 1440 px window height the reader matches grayscale glyph templates instead of cutting

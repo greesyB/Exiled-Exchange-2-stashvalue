@@ -29,5 +29,5 @@ docs/.vitepress/cache
 
 *.bin
 
-# Claude Code project notes (local)
-CLAUDE.md
+# Personal Claude Code notes; CLAUDE.md is the shared one
+CLAUDE.local.md
