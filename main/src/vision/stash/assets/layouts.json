@@ -45,7 +45,8 @@
       "529,618": "Omen of Sinistral Necromancy",
       "617,618": "Omen of Dextral Necromancy",
       "88,618": "Omen of the Sovereign",
-      "308,486": "Preserved Vertebrae"
+      "308,486": "Preserved Vertebrae",
+      "308,0": "Kulemak's Invitation"
     },
     "origin": [91, 235],
     "sizes": [
@@ -115,7 +116,8 @@
       "495,277": "Tul's Catalyst",
       "495,484": "Refined Tul's Catalyst",
       "540,367": "Necrotic Catalyst",
-      "540,574": "Refined Necrotic Catalyst"
+      "540,574": "Refined Necrotic Catalyst",
+      "238,94": "Breachlord Sac"
     },
     "origin": [130, 294],
     "sizes": [
@@ -290,7 +292,8 @@
       "589,391": "Ancient Concentrated Liquid Fear",
       "594,189": "Concentrated Liquid Fear",
       "245,0": "Simulacrum Splinter",
-      "353,0": "Simulacrum"
+      "353,0": "Simulacrum",
+      "298,90": "Raven's Reflection"
     },
     "origin": [103, 234],
     "sizes": [
@@ -547,7 +550,9 @@
       "135,675": "Blazing Flux",
       "225,675": "Chilling Flux",
       "315,675": "Crackling Flux",
-      "405,675": "Void Flux"
+      "405,675": "Void Flux",
+      "158,133": "Shattered Triskelion",
+      "318,133": "The Triskelion Reforged"
     },
     "origin": [130, 227],
     "sizes": [
@@ -677,7 +682,9 @@
       "279,702": "Omen of the Hunt",
       "360,702": "Omen of Answered Prayers",
       "441,702": "Omen of Secret Compartments",
-      "522,702": "Omen of Reinforcements"
+      "522,702": "Omen of Reinforcements",
+      "225,0": "Head of the King",
+      "395,0": "Call of the Shadows"
     },
     "origin": [139, 193],
     "sizes": [
@@ -1081,7 +1088,8 @@
       "220,360": "Ward Rune",
       "301,360": "Greater Ward Rune",
       "499,360": "Charging Rune",
-      "580,360": "Greater Charging Rune"
+      "580,360": "Greater Charging Rune",
+      "418,360": "Lesser Charging Rune"
     },
     "origin": [40, 257],
     "sizes": [
