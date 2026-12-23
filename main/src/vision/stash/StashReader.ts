@@ -58,7 +58,10 @@ import {
 } from "./glyphs";
 import { readSmallCount, type SmallReadContext } from "./small-digits";
 
-const RING = 12; // frame ring thickness used for matching
+// Frame templates are matched on a ring: from RING px inside the template's edge out to the
+// template's `margin`. The margin is the tab's background around the frame, which differs
+// between tabs and has changed with a game update, so it isn't matched.
+const RING = 12;
 const CELL_THRESHOLD = 0.85; // TM_CCORR_NORMED score for a frame hit
 // Once the layout is known, a slot whose frame was missed is re-checked at its expected
 // position with this looser threshold (dim frames at the panel edge score ~0.84). A tooltip
@@ -102,6 +105,8 @@ export interface StashLayout {
 
 interface FrameTemplate {
   size: number;
+  /** px of tab background around the frame, left out of the ring */
+  margin: number;
   mat: any;
   mask: any;
   /** the ring without its top-left corner, where some tabs draw a category badge */
@@ -140,16 +145,26 @@ export class StashReader {
       );
     }
     const frames = (
-      framesJson as Array<{ width: number; height: number; data: string }>
+      framesJson as Array<{
+        width: number;
+        height: number;
+        margin: number;
+        data: string;
+      }>
     ).map((f) => {
       const mat = new cv.Mat(f.height, f.width, cv.CV_8UC1);
       mat.data.set(Buffer.from(f.data, "base64"));
-      const mask = new cv.Mat(
-        f.height,
-        f.width,
-        cv.CV_8UC1,
-        new cv.Scalar(255),
+      const mask = new cv.Mat(f.height, f.width, cv.CV_8UC1, new cv.Scalar(0));
+      const outer = mask.roi(
+        new cv.Rect(
+          f.margin,
+          f.margin,
+          f.width - 2 * f.margin,
+          f.height - 2 * f.margin,
+        ),
       );
+      outer.setTo(new cv.Scalar(255));
+      outer.delete();
       const inner = mask.roi(
         new cv.Rect(RING, RING, f.width - 2 * RING, f.height - 2 * RING),
       );
@@ -185,8 +200,8 @@ export class StashReader {
       const inCorner: number[] = [];
       let ringTT = 0;
       let ringTTNoCorner = 0;
-      for (let y = 0; y < f.height; y++) {
-        for (let x = 0; x < f.width; x++) {
+      for (let y = f.margin; y < f.height - f.margin; y++) {
+        for (let x = f.margin; x < f.width - f.margin; x++) {
           const inner =
             x >= RING && x < f.width - RING && y >= RING && y < f.height - RING;
           if (inner) continue;
@@ -202,6 +217,7 @@ export class StashReader {
       }
       return {
         size: f.height,
+        margin: f.margin,
         width: f.width,
         mat,
         mask,
@@ -481,8 +497,9 @@ export class StashReader {
       const cols: number = res.cols;
       const r = res.data32F as Float32Array;
       // ring energy = outer box - inner box, from the four corners of each
-      const ow = t.width;
-      const oh = t.size * W1;
+      const ow = t.width - 2 * t.margin;
+      const oh = (t.size - 2 * t.margin) * W1;
+      const oo = t.margin * W1 + t.margin;
       const iw = t.width - 2 * RING;
       const ih = (t.size - 2 * RING) * W1;
       const io = RING * W1 + RING;
@@ -492,12 +509,13 @@ export class StashReader {
         for (let x = 0, k = y * W1; x < cols; x++, k++) {
           const num = r[rowR + x];
           if (num <= 0) continue;
+          const o = k + oo;
           const j = k + io;
           const energy =
-            sq[k + oh + ow] -
-            sq[k + ow] -
-            sq[k + oh] +
-            sq[k] -
+            sq[o + oh + ow] -
+            sq[o + ow] -
+            sq[o + oh] +
+            sq[o] -
             (sq[j + ih + iw] - sq[j + iw] - sq[j + ih] + sq[j]);
           if (energy <= 0) continue;
           const v = num / Math.sqrt(energy * t.ringEnergy);

@@ -40,7 +40,8 @@ The 2560x1440 expectations were recorded at commit 46097b76. `stash_clean` and
 by eye while their layouts were built. `augment.jpg` is an empty tab.
 
 `currency_text_large`, `currency_text_verylarge` (2560x1440 with the in-game text size
-raised), `expedition_decimal` and everything under `1920x1080/` were checked by hand
+raised), `currency_new_art` and `currency_new_art_2` (the Currency tab's background after the
+December 2026 art update), `expedition_decimal` and everything under `1920x1080/` were checked by hand
 against the screenshots.
 
 ## The built worker
