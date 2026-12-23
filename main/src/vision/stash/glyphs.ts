@@ -89,10 +89,12 @@ export function extractGlyphs(
   // text line, the first digit is the leftmost glyph whose top is on that line (not the
   // topmost: 6 and 8 rise above 1-4; art below can reach up into the line, as under the
   // "18" of an Orb of Annulment), and glyphs wholly above or below the line are passed over.
+  // So is anything not shaped like a digit: outlined strokes cut bright art into blobs that
+  // can start above the count and reach between its digits (the "14" of an Orb of Annulment).
   const run: Box[] = [];
   let point = -1; // number of digits before the decimal point
   const near = boxes.filter(
-    (b) => b.x <= 22 * big && b.outline! >= MIN_OUTLINE,
+    (b) => b.x <= 22 * big && b.outline! >= MIN_OUTLINE && digitShaped(b, big),
   );
   const top = near.reduce<Box | undefined>(
     (t, b) => (t && t.y <= b.y ? t : b),
@@ -100,15 +102,26 @@ export function extractGlyphs(
   );
   const start = top && near.find((b) => b.y <= top.y + 3 * big);
   // nothing digit-shaped near the left edge: no count drawn
-  if (!start || !digitShaped(start, big)) return [];
+  if (!start) return [];
+  // a blob on the line that begins before the first digit found may hide a digit in front of
+  // it ("14" would read as "4"): return a blank glyph, which makes the count unreadable
+  const hidden = boxes.some(
+    (b) =>
+      b.x < start.x &&
+      b.y <= start.y + 3 * big &&
+      b.y + b.h > start.y &&
+      b.outline! >= MIN_OUTLINE &&
+      !digitShaped(b, big),
+  );
+  if (hidden) return [new Uint8Array(DIGIT_W * DIGIT_H)];
   run.push(start);
   for (const b of boxes) {
     if (b === start || b.x < start.x) continue;
     if (b.y >= start.y + start.h || b.y + b.h <= start.y) continue;
+    if (!digitShaped(b, big)) continue;
     const last = run[run.length - 1];
     const end = last.x + last.w;
     const fits =
-      digitShaped(b, big) &&
       b.outline! >= MIN_OUTLINE &&
       Math.abs(b.y - run[0].y) <= 3 * big &&
       Math.abs(b.h - run[0].h) <= 3 * big;
